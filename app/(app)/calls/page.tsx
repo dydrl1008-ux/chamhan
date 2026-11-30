@@ -85,6 +85,21 @@ export default async function CallsPage({ searchParams }: { searchParams: { u?: 
   const interested = (follow ?? []) as Lead[]; const wonL = (wonRows ?? []) as Lead[];
   const all = [...t, ...interested, ...wonL].filter((x, i, a) => a.findIndex(y => y.id === x.id) === i);
   const ids = all.map(x => x.id);
+  // 이메일 — 콜 리스트 업체에는 메일이 없어서, 스토어 주소가 같은 업체를 키워드 콜 리스트·메일 발송 대상에서 찾아 붙인다 (주소 없는 업체는 안 붙임)
+  try {
+    const urlKey = (u: string) => String(u ?? '').trim().replace(/^https?:\/\/(www\.|m\.)?|\/+$|\?.*$/g, '').toLowerCase();
+    const keyOf = new Map<number, string>(); all.forEach(x => { const k = urlKey(x.store_url); if (k) keyOf.set(x.id, k); });
+    const keys = [...new Set(keyOf.values())]; const em = new Map<string, string>();
+    for (let i = 0; i < keys.length; i += 200) {
+      const part = keys.slice(i, i + 200);
+      const [{ data: a }, { data: b }] = await Promise.all([
+        adm.from('mail_targets').select('store_key,email').in('store_key', part).neq('email', ''),
+        adm.from('kw_contacts').select('store_key,email').in('store_key', part).neq('email', ''),
+      ]);
+      (a ?? []).forEach((r: any) => em.set(r.store_key, r.email)); (b ?? []).forEach((r: any) => em.set(r.store_key, r.email));   // 둘 다 있으면 키워드 콜 리스트 쪽
+    }
+    [...t, ...interested, ...wonL].forEach(x => { const e = em.get(keyOf.get(x.id) ?? ''); if (e) x.email = e; });   // 탭마다 같은 업체가 따로 들어 있어 전부에 붙임
+  } catch { /* 메일은 못 붙여도 리스트는 그대로 */ }
   // 사람당 1,000곳 넘게 배분되면 한 번에 다 조회하다 화면이 안 열림 → 이력은 300개씩 나눠서, 지수는 앞쪽(점수 높은 순) 200곳 + 관심·계약만
   const chunks: number[][] = []; for (let i = 0; i < ids.length; i += 300) chunks.push(ids.slice(i, i + 300));
   const hist = (await Promise.all(chunks.map(c => rd.from('lead_contacts').select('lead_id,user_id,round,status,note,created_at').in('lead_id', c).order('created_at', { ascending: false }).limit(1000)))).flatMap(r => r.data ?? []).sort((a: any, b: any) => a.created_at < b.created_at ? 1 : -1);
