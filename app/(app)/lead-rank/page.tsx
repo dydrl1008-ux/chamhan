@@ -45,6 +45,15 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
   const rankAt = (x: Item, i: number): number | null => (x.p && idx[i].byP.get(x.p)) || (x.m ? idx[i].byM.get(x.m) : idx[i].byT.get(x.t)) || null;
   const grid: Item[] = [...rows, ...gone];
   const look = sel && cur ? await mallLookup(sb, grid.map(x => x.m)) : new Map<string, { phone: string; email: string; src: string }>();
+  const lookErr = (look as any).err as string | undefined;
+  // 지수(클릭·판매) — 기록에 없으면(11/30 변경 전 조회분) 같은 날 지수 프로그램 저장 결과에서 순위로 채운다
+  const sc = new Map<number, { c: number; s: number }>(); (cur?.items as Item[] ?? []).forEach(x => { if (x.c != null) sc.set(x.r, { c: x.c, s: x.s ?? 0 }); });
+  if (sel && cur && !sc.size) { const { data: ns } = await sb.from('nsc_searches').select('data,fetched_at').eq('keyword', sel).maybeSingle();
+    if (ns && new Date(new Date(ns.fetched_at).getTime() + 9 * 3600e3).toISOString().slice(0, 10) === cur.day) ((ns.data as any)?.products ?? []).forEach((q: any) => { const r = Number(q.rank) || 0; if (r > 0 && !sc.has(r)) sc.set(r, { c: Number(q.hitStarScore) || 0, s: Number(q.saleStarScore) || 0 }); }); }
+  const pSc = new Map<string, { c: number; s: number }>(); ((prev?.items ?? []) as Item[]).forEach(x => { if (x.c == null) return; const k = x.p || (x.m ? 'm:' + x.m : 't:' + x.t); if (!pSc.has(k)) pSc.set(k, { c: x.c, s: x.s ?? 0 }); });
+  const f1 = (n: number) => (Math.round(n * 10) / 10).toFixed(1);
+  const scCell = (x: Item, out: boolean, key: 'c' | 's') => { const now = out ? undefined : sc.get(x.r)?.[key]; const was = pSc.get(x.p || (x.m ? 'm:' + x.m : 't:' + x.t))?.[key]; if (now == null) return '-';
+    return was != null && now < was - 0.049 ? <span style={{ color: R, fontWeight: 700 }}>{f1(was)}→{f1(now)} ▼</span> : f1(now); };
   const phoneOf = new Map<string, string>(); look.forEach((v, k) => { if (v.phone) phoneOf.set(k, v.phone); }); selDrops.forEach(d => { if (d.phone) phoneOf.set(d.mall, d.phone); });
   const selMalls = [...new Set(rows.map(x => x.m).filter(Boolean))]; const selPhone = selMalls.filter(m => phoneOf.has(m)).length;
   const tone = (r: number | null) => r == null ? '#98A2B3' : r <= 10 ? '#039855' : r <= PAGE1 ? '#4E5BA6' : r <= 70 ? '#B54708' : '#B42318';
@@ -84,7 +93,8 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
             </div> : <Empty>이 키워드는 아직 조회되지 않았습니다.</Empty>}
           </Section>
           {cur && <Section title="순위표" sub={`오늘 순위 순 · 날짜별 순위 (최근 ${snaps.length}일) · 화살표는 그 전 기록 대비 · 아래쪽은 ${PAGE1}위 안에 있다가 100위 밖으로 나간 곳`} flush>
-            <div className="tbl-wrap" style={{ maxHeight: 780, overflow: 'auto' }}><table style={{ minWidth: 520 + snaps.length * 64 }}><thead><tr><th style={{ position: 'sticky', left: 0, background: '#F9FAFB', zIndex: 1, minWidth: 320 }}>상품 · 몰</th>{snaps.map(sn => <th key={sn.day} className="num" style={{ width: 64 }}>{md(sn.day)}</th>)}<th className="num">리뷰</th></tr></thead><tbody>
+            {lookErr && <div style={{ padding: '10px 16px', color: R, fontWeight: 600 }}>연락처를 불러오지 못했습니다 — 아래 「전화 없음」은 실제로 없는 게 아닐 수 있습니다 ({lookErr})</div>}
+            <div className="tbl-wrap" style={{ maxHeight: 780, overflow: 'auto' }}><table style={{ minWidth: 700 + snaps.length * 64 }}><thead><tr><th style={{ position: 'sticky', left: 0, background: '#F9FAFB', zIndex: 1, minWidth: 320 }}>상품 · 몰</th>{snaps.map(sn => <th key={sn.day} className="num" style={{ width: 64 }}>{md(sn.day)}</th>)}<th className="num">리뷰</th><th className="num">클릭 지수</th><th className="num">판매 지수</th></tr></thead><tbody>
               {grid.map((x, gi) => { const rs = snaps.map((_, i) => rankAt(x, i)); const out = gi >= rows.length; const d0 = rs[0] != null && rs[1] != null ? rs[1]! - rs[0]! : null; const big = !!x.m && ((out) || (d0 != null && d0 <= -MIN_DROP && rs[1]! <= PAGE1));
                 return <tr key={gi + x.p} style={big ? { background: '#FFF5F4' } : undefined}>
                   <td style={{ position: 'sticky', left: 0, background: big ? '#FFF5F4' : '#fff', zIndex: 1, maxWidth: 380 }}>
@@ -93,7 +103,7 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
                   </td>
                   {rs.map((r, i) => { const older = rs[i + 1]; const dd = r != null && older != null ? older - r : null; const outNow = r == null && i < snaps.length && (i === 0 ? out : false);
                     return <td key={i} className="num" style={{ fontWeight: 800, color: tone(r), whiteSpace: 'nowrap' }}>{r ?? (outNow ? '밖' : '–')}{dd != null && dd !== 0 && <span style={{ color: dd > 0 ? G : R, fontSize: 11.5, marginLeft: 1 }}>{dd > 0 ? '↑' : '↓'}</span>}</td>; })}
-                  <td className="num">{x.v ? x.v.toLocaleString() : '-'}</td></tr>; })}
+                  <td className="num">{x.v ? x.v.toLocaleString() : '-'}</td><td className="num" style={{ whiteSpace: 'nowrap' }}>{scCell(x, out, 'c')}</td><td className="num" style={{ whiteSpace: 'nowrap' }}>{scCell(x, out, 's')}</td></tr>; })}
             </tbody></table></div>
           </Section>}
         </>}

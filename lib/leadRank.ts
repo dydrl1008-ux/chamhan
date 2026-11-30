@@ -132,8 +132,8 @@ async function coverageOnce(sb: Sb, day: string): Promise<string> {
   return `cov ${r.phone}/${r.malls} low ${bad.length}`;
 }
 /** 몰 이름 목록 → 갖고 있는 연락처 (0113 lead_mall_lookup — 함수가 없으면 빈 값) */
-export async function mallLookup(sb: Sb, malls: string[]): Promise<Map<string, { phone: string; email: string; src: string }>> {
-  const out = new Map<string, { phone: string; email: string; src: string }>(); const list = [...new Set(malls.filter(Boolean))]; if (!list.length) return out;
-  const { data, error } = await sb.rpc('lead_mall_lookup', { p_malls: list }); if (error) return out;
+export async function mallLookup(sb: Sb, malls: string[]): Promise<Map<string, { phone: string; email: string; src: string }> & { err?: string }> {
+  const out: Map<string, { phone: string; email: string; src: string }> & { err?: string } = new Map(); const list = [...new Set(malls.filter(Boolean))]; if (!list.length) return out;
+  const { data, error } = await sb.rpc('lead_mall_lookup', { p_malls: list }); if (error) { out.err = error.message.slice(0, 120); return out; }   // 실패를 '전화 없음'으로 보이게 두지 않는다
   (data ?? []).forEach((x: any) => out.set(x.mall, { phone: x.phone ?? '', email: x.email ?? '', src: x.src ?? '' })); return out;
 }
