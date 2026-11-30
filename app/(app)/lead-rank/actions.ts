@@ -42,3 +42,13 @@ export async function setLeadKwActive(keyword: string, active: boolean): Promise
   const { error } = await admin().from('lead_kw').update({ active }).eq('keyword', keyword); if (error) return { ok: false, msg: error.message };
   revalidatePath('/lead-rank'); return { ok: true, msg: active ? '다시 켰습니다' : '껐습니다' };
 }
+
+/** 연락처 올리기 — 화면에서 엑셀을 읽어 [{mall, phone, email}] 로 보낸다. 몰 이름이 같으면 덮어씀(빈 칸은 기존 값 유지) */
+export async function uploadLeadContacts(rows: { mall: string; phone: string; email: string }[]): Promise<R> {
+  const p = await lead(); if (!p) return { ok: false, msg: '총괄·대표만 할 수 있습니다' };
+  const clean = (rows ?? []).slice(0, 20000).map(r => ({ mall: String(r.mall ?? '').trim().slice(0, 120), phone: String(r.phone ?? '').replace(/[^\d-]/g, '').slice(0, 20), email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(r.email ?? '').trim()) ? String(r.email).trim().slice(0, 120) : '' })).filter(r => r.mall && (r.phone || r.email));
+  if (!clean.length) return { ok: false, msg: '올릴 줄이 없습니다 — 몰 이름과 전화(또는 이메일) 열이 있는지 확인하세요' };
+  const sb = admin(); let n = 0;
+  for (let i = 0; i < clean.length; i += 1000) { const { data, error } = await sb.rpc('lead_contacts_upsert', { p_rows: clean.slice(i, i + 1000), p_by: p.id }); if (error) return { ok: false, msg: error.message.includes('lead_contacts_upsert') ? 'SQL 0112 를 먼저 실행하세요' : error.message }; n += Number(data) || 0; }
+  revalidatePath('/lead-rank'); return { ok: true, msg: `${rows.length}줄 중 ${n}곳 저장 (몰 이름 기준 · 같은 몰은 한 건으로)` };
+}
