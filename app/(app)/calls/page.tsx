@@ -88,7 +88,9 @@ export default async function CallsPage({ searchParams }: { searchParams: { u?: 
   // 이메일 — 콜 리스트 업체에는 메일이 없어서, 스토어 주소가 같은 업체를 키워드 콜 리스트·메일 발송 대상에서 찾아 붙인다 (주소 없는 업체는 안 붙임)
   try {
     const urlKey = (u: string) => String(u ?? '').trim().replace(/^https?:\/\/(www\.|m\.)?|\/+$|\?.*$/g, '').toLowerCase();
-    const keyOf = new Map<number, string>(); all.forEach(x => { const k = urlKey(x.store_url); if (k) keyOf.set(x.id, k); });
+    const keyOf = new Map<number, string>(); // 스토어 주소 칸이 비어 있으면 상품 주소(smartstore·brand .naver.com/스토어/products/번호)에서 스토어 부분만 떼어 쓴다
+    const fromProduct = (u: string) => { const m = urlKey(u).match(/^((?:smartstore|brand)\.naver\.com\/[^/]+)\/products\//); return m && !/\/(products|main|category|inflow|i)$/.test(m[1]) ? m[1] : ''; };
+    all.forEach(x => { const k = urlKey(x.store_url) || fromProduct(x.product_url ?? ''); if (k) keyOf.set(x.id, k); });
     const keys = [...new Set(keyOf.values())]; const em = new Map<string, string>();
     // 주소가 길어 한 번에 많이 물으면 요청이 잘린다 → 40개씩 나눠 동시에
     const parts: string[][] = []; for (let i = 0; i < keys.length; i += 40) parts.push(keys.slice(i, i + 40));
