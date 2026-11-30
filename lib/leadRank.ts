@@ -1,0 +1,98 @@
+// 콜 리스트용 순위 수집 (1단계) — 키워드별 상위 100위를 지수 프로그램으로 하루 한 번 조회해 기록하고, 전날 기록과 비교해 하락 업체를 미리 뽑아 둔다.
+//   · 07:00 부터 5분마다 이어서 (cron tick). 켜기 전에는 아무것도 조회하지 않는다 (조회 1건마다 비용)
+//   · 콜 리스트(leads)·배분에는 아직 연결하지 않음 — 며칠 기존 방식과 비교한 뒤 연결
+import { createClient } from '@supabase/supabase-js';
+import { search } from '@/lib/nsc';
+const admin = () => createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
+type Sb = ReturnType<typeof admin>;
+export const PAGE1 = 40, MIN_DROP = 10, GONE = 101, MIN_ROWS = 40, MAX_GONE_RATIO = 0.5, KEEP_DAYS = 8, MAX_FAIL = 3;
+export const START_HM = '07:00', END_HM = '20:30';
+export type Item = { r: number; p: string; m: string; u: string; t: string; v: number };
+const kst = () => { const d = new Date(Date.now() + 9 * 3600e3).toISOString(); return { day: d.slice(0, 10), hm: d.slice(11, 16) }; };
+const pidOf = (u: string) => (u.match(/\/(?:products|catalog)\/(\d+)/) ?? [])[1] ?? '';
+
+export async function leadRankCfg(sb: Sb = admin()) {
+  const { data } = await sb.from('app_settings').select('key,value').in('key', ['leadrank_on', 'leadrank_conc', 'leadrank_user', 'leadrank_note']);
+  const g = (k: string) => String(data?.find(x => x.key === k)?.value ?? '').replace(/"/g, '');
+  return { on: g('leadrank_on') === '1', conc: Math.min(10, Math.max(1, Number(g('leadrank_conc')) || 3)), user: g('leadrank_user'), note: g('leadrank_note') };
+}
+export const setCfg = (sb: Sb, key: string, value: string) => sb.from('app_settings').upsert({ key, value, updated_at: new Date().toISOString() }, { onConflict: 'key' });
+
+/** 키워드 하나 조회 → 오늘 기록 저장 → 전날 기록과 비교해 하락 저장. 걸린 시간(ms) 반환 */
+export async function fetchOne(sb: Sb, kw: string, userId: string, day: string): Promise<{ ms: number; n: number; drops: number }> {
+  const t0 = Date.now();
+  // 오늘 이미 조회된 키워드(순위 체크·시크릿 지수)는 저장된 결과를 쓴다 → 같은 키워드를 하루에 두 번 과금하지 않음
+  const { data: hit } = await sb.from('nsc_searches').select('fetched_at').eq('keyword', kw).maybeSingle();
+  const today = !!hit && new Date(new Date(hit.fetched_at).getTime() + 9 * 3600e3).toISOString().slice(0, 10) === day;
+  const res = await search(kw, userId, !today, true);
+  const items: Item[] = (res.products ?? []).filter(p => p.rank > 0).map(p => ({ r: p.rank, p: pidOf(p.link), m: (p.mallName || '').trim(), u: (p.link || '').split('?')[0].slice(0, 300), t: (p.productTitle || '').slice(0, 80), v: p.reviewCount || 0 })).sort((a, b) => a.r - b.r);
+  if (!items.length) throw new Error('결과 없음');
+  const ms = Date.now() - t0;
+  await sb.from('lead_kw_snap').upsert({ keyword: kw, day, items, n: items.length, fetched_at: new Date().toISOString() }, { onConflict: 'keyword,day' });
+  await sb.from('lead_kw').update({ last_day: day, last_at: new Date().toISOString(), last_n: items.length, last_ms: ms, try_day: day, fail: 0, last_err: null }).eq('keyword', kw);
+  const drops = await saveDrops(sb, kw, day, items);
+  return { ms, n: items.length, drops };
+}
+
+/** 하락 판정 — 기존 push_leads.py 와 같은 규칙. 전날(없으면 그 이전 가장 가까운 날) 기록과 비교 */
+async function saveDrops(sb: Sb, kw: string, day: string, now: Item[]): Promise<number> {
+  await sb.from('lead_kw_drop').delete().eq('day', day).eq('keyword', kw);
+  const { data: prevs } = await sb.from('lead_kw_snap').select('day,items,n').eq('keyword', kw).lt('day', day).order('day', { ascending: false }).limit(3);
+  const prev = (prevs ?? []).find(x => x.n >= MIN_ROWS); if (!prev || now.length < MIN_ROWS) return 0;
+  const maxNow = now[now.length - 1].r; const byPid = new Map<string, number>(); const byMall = new Map<string, number>();
+  now.forEach(x => { if (x.p && !byPid.has(x.p)) byPid.set(x.p, x.r); if (x.m && !byMall.has(x.m)) byMall.set(x.m, x.r); });
+  const seen = new Set<string>(); const rows: any[] = []; let page1 = 0, gone = 0;
+  for (const x of prev.items as Item[]) {
+    if (!x.m || seen.has(x.m) || x.r > PAGE1) continue; seen.add(x.m); page1++;   // 몰별 최고 순위 한 건 · 몰 이름 없는 가격비교는 대상 아님
+    const r = (x.p && byPid.get(x.p)) || byMall.get(x.m) || 0;
+    if (!r) { gone++; if (maxNow >= 100) rows.push({ day, keyword: kw, mall: x.m, pid: x.p, url: x.u, title: x.t, rank_prev: x.r, rank_now: GONE, prev_day: prev.day }); continue; }   // 오늘 기록이 100위까지 안 담겼으면 '사라짐'은 믿지 않음
+    if (r - x.r >= MIN_DROP) rows.push({ day, keyword: kw, mall: x.m, pid: x.p, url: x.u, title: x.t, rank_prev: x.r, rank_now: r, prev_day: prev.day });
+  }
+  if (page1 && gone / page1 > MAX_GONE_RATIO) return 0;   // 1페이지 몰이 절반 넘게 사라졌으면 수집 이상으로 보고 버림
+  if (rows.length) await sb.from('lead_kw_drop').upsert(rows, { onConflict: 'day,keyword,mall' });
+  return rows.length;
+}
+
+/** 키워드 묶음을 conc 개씩 동시에 조회. deadline 넘으면 새로 시작하지 않는다 */
+export async function runBatch(sb: Sb, kws: string[], userId: string, day: string, conc: number, deadline: number) {
+  let i = 0, ok = 0, bad = 0, sumMs = 0; const errs: string[] = [];
+  const worker = async () => {
+    while (i < kws.length && Date.now() < deadline) {
+      const kw = kws[i++];
+      try { const r = await fetchOne(sb, kw, userId, day); ok++; sumMs += r.ms; }
+      catch (e: any) {
+        bad++; const msg = String(e?.message ?? e).slice(0, 160); errs.push(msg);
+        const { data: cur } = await sb.from('lead_kw').select('fail,try_day').eq('keyword', kw).maybeSingle();
+        await sb.from('lead_kw').update({ try_day: day, fail: (cur?.try_day === day ? cur.fail : 0) + 1, last_err: msg }).eq('keyword', kw);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: conc }, worker));
+  return { ok, bad, avgMs: ok ? Math.round(sumMs / ok) : 0, errs: [...new Set(errs)].slice(0, 3) };
+}
+
+/** 오늘 아직 조회 안 된 키워드 — 우선순위 높은 순, 오늘 3번 실패한 건 제외 */
+export async function todo(sb: Sb, day: string, limit: number): Promise<string[]> {
+  const { data } = await sb.from('lead_kw').select('keyword,try_day,fail').eq('active', true).or(`last_day.is.null,last_day.lt.${day}`).order('prio', { ascending: false }).order('keyword').limit(limit * 2);
+  return (data ?? []).filter(x => !(x.try_day === day && x.fail >= MAX_FAIL)).slice(0, limit).map(x => x.keyword);
+}
+
+/** 예약 실행 (5분마다) */
+export async function leadRankTick(budgetMs: number): Promise<string> {
+  if (budgetMs < 30000) return 'nobudget';
+  const { day, hm } = kst(); if (hm < START_HM || hm >= END_HM) return 'off';
+  const sb = admin(); const cfg = await leadRankCfg(sb); if (!cfg.on || !cfg.user) return 'paused';
+  const kws = await todo(sb, day, 400); if (!kws.length) { await cleanup(sb, day); return 'done'; }
+  const r = await runBatch(sb, kws, cfg.user, day, cfg.conc, Date.now() + budgetMs - 25000);
+  // 거의 다 실패하면(막힘·한도) 동시 조회 수를 하나 줄이고, 1개에서도 실패하면 멈춘 뒤 사유를 남긴다
+  if (r.bad >= 5 && r.bad > r.ok * 2) {
+    if (cfg.conc > 1) { await setCfg(sb, 'leadrank_conc', String(cfg.conc - 1)); await setCfg(sb, 'leadrank_note', `${hm} 실패가 많아 동시 조회 ${cfg.conc}→${cfg.conc - 1}: ${r.errs[0] ?? ''}`); }
+    else { await setCfg(sb, 'leadrank_on', '0'); await setCfg(sb, 'leadrank_note', `${hm} 계속 실패해서 멈춤: ${r.errs[0] ?? ''}`); }
+  }
+  return `ok ${r.ok} bad ${r.bad} avg ${r.avgMs}ms x${cfg.conc}`;
+}
+async function cleanup(sb: Sb, day: string) {
+  const cut = new Date(new Date(day + 'T00:00:00Z').getTime() - KEEP_DAYS * 86400e3).toISOString().slice(0, 10);
+  await sb.from('lead_kw_snap').delete().lt('day', cut); await sb.from('lead_kw_drop').delete().lt('day', cut);
+}
+export const kstNow = kst;
