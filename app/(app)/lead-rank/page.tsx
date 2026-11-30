@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation';
 import { createClient } from '@supabase/supabase-js';
 import { getProfile } from '@/lib/auth/session';
 import { PageHeader, Section, Empty } from '@/components/ui';
-import { leadRankCfg, kstNow, START_HM, END_HM, MAX_FAIL, PAGE1, MIN_DROP, type Item } from '@/lib/leadRank';
+import { leadRankCfg, kstNow, dropsWithContacts, LEAD_ST, START_HM, END_HM, MAX_FAIL, PAGE1, MIN_DROP, type Item } from '@/lib/leadRank';
 import Client from './Client';
 import KwList, { type Kw } from './KwList';
 export const dynamic = 'force-dynamic';
@@ -18,7 +18,7 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
   const { day } = kstNow(); const cfg = await leadRankCfg(sb);
   // 키워드 전부 (1,000줄씩) + 오늘 하락 건수
   const kwAll: any[] = []; for (let i = 0; i < 8; i++) { const { data } = await sb.from('lead_kw').select('keyword,active,prio,last_day,last_at,last_ms,try_day,fail,last_err').order('keyword').range(i * 1000, i * 1000 + 999); kwAll.push(...(data ?? [])); if ((data ?? []).length < 1000) break; }
-  const dropAll: any[] = []; for (let i = 0; i < 20; i++) { const { data } = await sb.from('lead_kw_drop').select('keyword,mall,url,title,rank_prev,rank_now,prev_day').eq('day', day).order('keyword').order('rank_prev').range(i * 1000, i * 1000 + 999); dropAll.push(...(data ?? [])); if ((data ?? []).length < 1000) break; }
+  const { rows: dropAll, hasFn } = await dropsWithContacts(sb, day); const withPhone = dropAll.filter(d => d.phone).length;
   const dropBy: Record<string, number> = {}; dropAll.forEach(d => { dropBy[d.keyword] = (dropBy[d.keyword] ?? 0) + 1; });
   const act = kwAll.filter(k => k.active); const total = act.length; const doneK = act.filter(k => k.last_day === day); const done = doneK.length;
   const failK = act.filter(k => k.last_day !== day && k.try_day === day && k.fail > 0); const failed = failK.filter(k => k.fail >= MAX_FAIL).length; const left = Math.max(0, total - done - failed);
@@ -45,6 +45,7 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
       {card('오늘 조회', <>{done.toLocaleString()}<span style={{ fontSize: 14, color: M, fontWeight: 600 }}> / {total.toLocaleString()}</span></>, times.length ? `${hm(times[0])} ~ ${hm(times[times.length - 1])}` : '아직 없음', B)}
       {card('남음', left.toLocaleString(), avg && left ? `지금 속도로 약 ${Math.max(1, Math.round(left * avg / cfg.conc / 60 / 0.75))}분` : cfg.on ? '자동 수집 켜짐' : '자동 수집 꺼짐')}
       {card('하락 업체', dropAll.length.toLocaleString(), `키워드 ${Object.keys(dropBy).length.toLocaleString()}개에서`, dropAll.length ? R : '#101828')}
+      {card('연락처 있음', dropAll.length ? `${withPhone.toLocaleString()}곳` : '-', !hasFn ? 'SQL 0111 실행 전' : dropAll.length ? `전화 없는 곳 ${(dropAll.length - withPhone).toLocaleString()}곳` : '이미 갖고 있는 연락처 기준', G)}
       {card('실패', failed.toLocaleString(), `${MAX_FAIL}번 실패하면 오늘은 건너뜀`, failed ? R : '#101828')}
       {card('조회 1건 평균', avg ? `${avg.toFixed(1)}초` : '-', `동시 ${cfg.conc}개`)}
     </div>
@@ -56,9 +57,9 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
     <div style={{ display: 'grid', gridTemplateColumns: 'minmax(260px, 320px) minmax(0, 1fr)', gap: 16, alignItems: 'start' }}>
       <KwList rows={list} sel={sel} />
       <div style={{ display: 'grid', gap: 16, minWidth: 0 }}>
-        {!sel ? <Section title="오늘 하락 업체" sub={`${dropAll.length.toLocaleString()}곳 · 순위 높던 순 · 왼쪽에서 키워드를 고르면 그 키워드의 순위표가 나옵니다`} flush>
-          {dropAll.length ? <div className="tbl-wrap" style={{ maxHeight: 720, overflow: 'auto' }}><table><thead><tr><th>키워드</th><th>몰</th><th>상품</th><th className="num">이전</th><th className="num">오늘</th><th className="num">변동</th></tr></thead><tbody>
-            {[...dropAll].sort((a, b) => a.rank_prev - b.rank_prev).slice(0, 400).map((d: any) => <tr key={d.keyword + d.mall}><td><a href={`/lead-rank?kw=${encodeURIComponent(d.keyword)}`} style={{ fontWeight: 700 }}>{d.keyword}</a></td><td><b>{d.mall}</b></td><td className="cell-sub" style={{ maxWidth: 320 }}>{d.url ? <a href={d.url} target="_blank" rel="noreferrer">{d.title || '상품 열기'}</a> : d.title}</td><td className="num">{d.rank_prev}위</td><td className="num" style={{ fontWeight: 700 }}>{d.rank_now > 100 ? '100위 밖' : `${d.rank_now}위`}</td><td className="num" style={{ color: R, fontWeight: 800 }}>{d.rank_now > 100 ? '이탈' : `▼${d.rank_now - d.rank_prev}`}</td></tr>)}
+        {!sel ? <Section title="오늘 하락 업체" sub={`${dropAll.length.toLocaleString()}곳 · 순위 높던 순 · 왼쪽에서 키워드를 고르면 그 키워드의 순위표가 나옵니다`} flush right={dropAll.length ? <span style={{ display: 'inline-flex', gap: 6 }}><a className="btn ghost xs" href={`/lead-rank/export?day=${day}`}>엑셀 받기 (전체)</a><a className="btn ghost xs" href={`/lead-rank/export?day=${day}&only=nophone`}>전화 없는 곳만</a></span> : undefined}>
+          {dropAll.length ? <div className="tbl-wrap" style={{ maxHeight: 720, overflow: 'auto' }}><table><thead><tr><th>키워드</th><th>몰</th><th>상품</th><th className="num">이전</th><th className="num">오늘</th><th className="num">변동</th><th>연락처</th></tr></thead><tbody>
+            {[...dropAll].sort((a, b) => a.rank_prev - b.rank_prev).slice(0, 400).map((d: any) => <tr key={d.keyword + d.mall}><td><a href={`/lead-rank?kw=${encodeURIComponent(d.keyword)}`} style={{ fontWeight: 700 }}>{d.keyword}</a></td><td><b>{d.mall}</b></td><td className="cell-sub" style={{ maxWidth: 320 }}>{d.url ? <a href={d.url} target="_blank" rel="noreferrer">{d.title || '상품 열기'}</a> : d.title}</td><td className="num">{d.rank_prev}위</td><td className="num" style={{ fontWeight: 700 }}>{d.rank_now > 100 ? '100위 밖' : `${d.rank_now}위`}</td><td className="num" style={{ color: R, fontWeight: 800 }}>{d.rank_now > 100 ? '이탈' : `▼${d.rank_now - d.rank_prev}`}</td><td style={{ whiteSpace: 'nowrap' }}>{d.phone ? <span className="num" style={{ fontWeight: 700 }}>{d.phone}</span> : <span style={{ color: M }}>없음</span>}{d.email && <div className="cell-sub">{d.email}</div>}{(d.src || d.lead_status) && <div className="cell-sub">{[d.src, LEAD_ST[d.lead_status]].filter(Boolean).join(' · ')}</div>}</td></tr>)}
           </tbody></table></div> : <div style={{ padding: 24 }}><Empty>아직 없습니다. 같은 키워드를 이틀 이상 조회해야 비교할 수 있습니다.</Empty></div>}
         </Section> : <>
           <Section title={<>‘{sel}’ <a href="/lead-rank" style={{ fontSize: 12.5, fontWeight: 500, marginLeft: 8 }}>← 전체 하락 업체</a></>} sub={cur ? `${md(cur.day)} ${hm(cur.fetched_at)} 조회 · ${cur.n}개${prev ? ` · ${md(prev.day)} 기록과 비교` : ' · 비교할 전날 기록 없음'}` : '아직 조회한 기록이 없습니다'}>

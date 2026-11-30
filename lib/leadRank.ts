@@ -102,3 +102,13 @@ async function cleanup(sb: Sb, day: string) {
   await sb.from('lead_kw_snap').delete().lt('day', cut); await sb.from('lead_kw_drop').delete().lt('day', cut);
 }
 export const kstNow = kst;
+
+export type DropRow = { keyword: string; mall: string; url: string; title: string; rank_prev: number; rank_now: number; prev_day: string; phone: string; email: string; src: string; lead_status: string };
+/** 그날 하락 업체 전부 + 이미 갖고 있는 연락처 (0111 lead_drop_contacts — 함수가 없으면 연락처 없이) */
+export async function dropsWithContacts(sb: Sb, day: string): Promise<{ rows: DropRow[]; hasFn: boolean }> {
+  const all: any[] = []; for (let i = 0; i < 30; i++) { const { data } = await sb.from('lead_kw_drop').select('keyword,mall,url,title,rank_prev,rank_now,prev_day').eq('day', day).order('keyword').order('rank_prev').range(i * 1000, i * 1000 + 999); all.push(...(data ?? [])); if ((data ?? []).length < 1000) break; }
+  const by = new Map<string, any>(); let hasFn = true;
+  for (let i = 0; i < 30; i++) { const { data, error } = await sb.rpc('lead_drop_contacts', { p_day: day }).range(i * 1000, i * 1000 + 999); if (error) { hasFn = false; break; } (data ?? []).forEach((x: any) => by.set(x.mall, x)); if ((data ?? []).length < 1000) break; }
+  return { hasFn, rows: all.map(d => { const c = by.get(d.mall); return { ...d, phone: c?.phone ?? '', email: c?.email ?? '', src: c?.src ?? '', lead_status: c?.lead_status ?? '' }; }) };
+}
+export const LEAD_ST: Record<string, string> = { new: '콜 리스트 대기', assigned: '배분됨', called: '부재', interested: '관심', rejected: '거절', won: '계약', excluded: '제외' };
