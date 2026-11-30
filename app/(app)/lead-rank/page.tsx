@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation';
 import { createClient } from '@supabase/supabase-js';
 import { getProfile } from '@/lib/auth/session';
 import { PageHeader, Section, Empty } from '@/components/ui';
-import { leadRankCfg, kstNow, dropsWithContacts, LEAD_ST, START_HM, END_HM, MAX_FAIL, PAGE1, MIN_DROP, type Item } from '@/lib/leadRank';
+import { leadRankCfg, kstNow, dropsWithContacts, mallLookup, LOW_COV, LOW_MIN_MALLS, LEAD_ST, START_HM, END_HM, MAX_FAIL, PAGE1, MIN_DROP, type Item } from '@/lib/leadRank';
 import Client from './Client';
 import KwList, { type Kw } from './KwList';
 export const dynamic = 'force-dynamic';
@@ -17,7 +17,7 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
   const { day } = kstNow(); const cfg = await leadRankCfg(sb);
   // 키워드 전부 (1,000줄씩) + 오늘 하락 건수
-  const kwAll: any[] = []; for (let i = 0; i < 8; i++) { const { data } = await sb.from('lead_kw').select('keyword,active,prio,last_day,last_at,last_ms,try_day,fail,last_err').order('keyword').range(i * 1000, i * 1000 + 999); kwAll.push(...(data ?? [])); if ((data ?? []).length < 1000) break; }
+  const kwAll: any[] = []; for (let i = 0; i < 8; i++) { const { data } = await sb.from('lead_kw').select('*').order('keyword').range(i * 1000, i * 1000 + 999); kwAll.push(...(data ?? [])); if ((data ?? []).length < 1000) break; }
   const { rows: dropAll, hasFn } = await dropsWithContacts(sb, day); const withPhone = dropAll.filter(d => d.phone).length;
   const dropBy: Record<string, number> = {}; dropAll.forEach(d => { dropBy[d.keyword] = (dropBy[d.keyword] ?? 0) + 1; });
   const act = kwAll.filter(k => k.active); const total = act.length; const doneK = act.filter(k => k.last_day === day); const done = doneK.length;
@@ -25,7 +25,9 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
   const ms = doneK.map(k => k.last_ms).filter(Boolean) as number[]; const avg = ms.length ? ms.reduce((a, b) => a + b, 0) / ms.length / 1000 : 0;
   const times = doneK.map(k => k.last_at).filter(Boolean).sort(); const hm = (s?: string) => s ? new Date(new Date(s).getTime() + 9 * 3600e3).toISOString().slice(11, 16) : '';
   const pct = total ? Math.round(done / total * 100) : 0;
-  const list: Kw[] = kwAll.map(k => ({ keyword: k.keyword, active: k.active, state: !k.active ? 'off' : k.last_day === day ? 'done' : (k.try_day === day && k.fail > 0) ? 'fail' : 'wait', drops: dropBy[k.keyword] ?? 0, prio: k.prio ?? 0, last: md(k.last_day), err: k.last_err ?? '' }));
+  const list: Kw[] = kwAll.map(k => ({ keyword: k.keyword, active: k.active, state: !k.active ? 'off' : k.last_day === day ? 'done' : (k.try_day === day && k.fail > 0) ? 'fail' : 'wait', drops: dropBy[k.keyword] ?? 0, prio: k.prio ?? 0, last: md(k.last_day), err: k.last_err ?? '', malls: k.cov_day === day ? (k.cov_malls ?? 0) : -1, phone: k.cov_day === day ? (k.cov_phone ?? 0) : 0 }));
+  const cov = act.filter(k => k.cov_day === day); const covM = cov.reduce((a, k) => a + (k.cov_malls ?? 0), 0), covP = cov.reduce((a, k) => a + (k.cov_phone ?? 0), 0);
+  const lowN = cov.filter(k => (k.cov_malls ?? 0) >= LOW_MIN_MALLS && k.cov_phone / k.cov_malls < LOW_COV).length;
   // 고른 키워드의 순위표: 가장 최근 기록 + 그 전 기록
   const sel = (searchParams.kw ?? '').trim(); let cur: any = null, prev: any = null;
   let snaps: any[] = [];
@@ -41,7 +43,9 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
   const idx = snaps.map(sn => { const byP = new Map<string, number>(), byM = new Map<string, number>(); (sn.items as Item[]).forEach(x => { if (x.p && !byP.has(x.p)) byP.set(x.p, x.r); if (x.m && !byM.has(x.m)) byM.set(x.m, x.r); }); return { byP, byM }; });
   const rankAt = (x: Item, i: number): number | null => (x.p && idx[i].byP.get(x.p)) || (x.m && idx[i].byM.get(x.m)) || null;
   const grid: Item[] = [...rows, ...gone];
-  const phoneOf = new Map<string, string>(); selDrops.forEach(d => { if (d.phone) phoneOf.set(d.mall, d.phone); });
+  const look = sel && cur ? await mallLookup(sb, grid.map(x => x.m)) : new Map<string, { phone: string; email: string; src: string }>();
+  const phoneOf = new Map<string, string>(); look.forEach((v, k) => { if (v.phone) phoneOf.set(k, v.phone); }); selDrops.forEach(d => { if (d.phone) phoneOf.set(d.mall, d.phone); });
+  const selMalls = [...new Set(rows.map(x => x.m).filter(Boolean))]; const selPhone = selMalls.filter(m => phoneOf.has(m)).length;
   const tone = (r: number | null) => r == null ? '#98A2B3' : r <= 10 ? '#039855' : r <= PAGE1 ? '#4E5BA6' : r <= 70 ? '#B54708' : '#B42318';
   const card = (k: string, v: React.ReactNode, s: React.ReactNode, color = '#101828') => <div key={k} className="card" style={{ padding: '14px 16px' }}><div style={{ fontSize: 12.5, color: M, fontWeight: 600 }}>{k}</div><div className="num" style={{ fontSize: 26, fontWeight: 800, color, lineHeight: 1.25 }}>{v}</div><div style={{ fontSize: 12, color: M }}>{s}</div></div>;
   return <div style={{ display: 'grid', gap: 18 }}>
@@ -52,7 +56,7 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
       {card('오늘 조회', <>{done.toLocaleString()}<span style={{ fontSize: 14, color: M, fontWeight: 600 }}> / {total.toLocaleString()}</span></>, times.length ? `${hm(times[0])} ~ ${hm(times[times.length - 1])}` : '아직 없음', B)}
       {card('남음', left.toLocaleString(), avg && left ? `지금 속도로 약 ${Math.max(1, Math.round(left * avg / cfg.conc / 60 / 0.75))}분` : cfg.on ? '자동 수집 켜짐' : '자동 수집 꺼짐')}
       {card('하락 업체', dropAll.length.toLocaleString(), `키워드 ${Object.keys(dropBy).length.toLocaleString()}개에서`, dropAll.length ? R : '#101828')}
-      {card('연락처 있음', dropAll.length ? `${withPhone.toLocaleString()}곳` : '-', !hasFn ? 'SQL 0111 실행 전' : dropAll.length ? `전화 없는 곳 ${(dropAll.length - withPhone).toLocaleString()}곳` : '이미 갖고 있는 연락처 기준', G)}
+      {card('전화 보유율', covM ? `${Math.round(covP / covM * 100)}%` : '-', covM ? `몰 ${covM.toLocaleString()}곳 중 ${covP.toLocaleString()}곳 · 전화 부족 키워드 ${lowN.toLocaleString()}개` : !hasFn ? 'SQL 0113 실행 전' : '수집이 끝나면 계산 (아래 「연락처 현황 다시 계산」)', covM && covP / covM < LOW_COV ? R : G)}
       {card('실패', failed.toLocaleString(), `${MAX_FAIL}번 실패하면 오늘은 건너뜀`, failed ? R : '#101828')}
       {card('조회 1건 평균', avg ? `${avg.toFixed(1)}초` : '-', `동시 ${cfg.conc}개`)}
     </div>
@@ -64,9 +68,9 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
     <div style={{ display: 'grid', gridTemplateColumns: 'minmax(260px, 320px) minmax(0, 1fr)', gap: 16, alignItems: 'start' }}>
       <KwList rows={list} sel={sel} />
       <div style={{ display: 'grid', gap: 16, minWidth: 0 }}>
-        {!sel ? <Section title="오늘 하락 업체" sub={`${dropAll.length.toLocaleString()}곳 · 순위 높던 순 · 왼쪽에서 키워드를 고르면 그 키워드의 순위표가 나옵니다`} flush right={dropAll.length ? <span style={{ display: 'inline-flex', gap: 6 }}><a className="btn ghost xs" href={`/lead-rank/export?day=${day}`}>엑셀 받기 (전체)</a><a className="btn ghost xs" href={`/lead-rank/export?day=${day}&only=nophone`}>전화 없는 곳만</a></span> : undefined}>
+        {!sel ? <Section title="오늘 하락 업체" sub={`${dropAll.length.toLocaleString()}곳 · 순위 높던 순 · 왼쪽에서 키워드를 고르면 그 키워드의 순위표가 나옵니다`} flush right={dropAll.length ? <span style={{ display: 'inline-flex', gap: 6 }}><a className="btn ghost xs" href={`/lead-rank/export?day=${day}`}>엑셀 받기 (전체)</a><a className="btn ghost xs" href={`/lead-rank/export?day=${day}&only=nophone`}>전화 없는 곳만</a><a className="btn xs" href={`/lead-rank/export?day=${day}&only=collector`}>수집기용 (CSV)</a></span> : undefined}>
           {dropAll.length ? <div className="tbl-wrap" style={{ maxHeight: 720, overflow: 'auto' }}><table><thead><tr><th>키워드</th><th>몰</th><th>상품</th><th className="num">이전</th><th className="num">오늘</th><th className="num">변동</th><th>연락처</th></tr></thead><tbody>
-            {[...dropAll].sort((a, b) => a.rank_prev - b.rank_prev).slice(0, 400).map((d: any) => <tr key={d.keyword + d.mall}><td><a href={`/lead-rank?kw=${encodeURIComponent(d.keyword)}`} style={{ fontWeight: 700 }}>{d.keyword}</a></td><td><b>{d.mall}</b></td><td className="cell-sub" style={{ maxWidth: 320 }}>{d.url ? <a href={d.url} target="_blank" rel="noreferrer">{d.title || '상품 열기'}</a> : d.title}</td><td className="num">{d.rank_prev}위</td><td className="num" style={{ fontWeight: 700 }}>{d.rank_now > 100 ? '100위 밖' : `${d.rank_now}위`}</td><td className="num" style={{ color: R, fontWeight: 800 }}>{d.rank_now > 100 ? '이탈' : `▼${d.rank_now - d.rank_prev}`}</td><td style={{ whiteSpace: 'nowrap' }}>{d.phone ? <span className="num" style={{ fontWeight: 700 }}>{d.phone}</span> : <span style={{ color: M }}>없음</span>}{d.email && <div className="cell-sub">{d.email}</div>}{(d.src || d.lead_status) && <div className="cell-sub">{[d.src, LEAD_ST[d.lead_status]].filter(Boolean).join(' · ')}</div>}</td></tr>)}
+            {[...dropAll].sort((a, b) => a.rank_prev - b.rank_prev).slice(0, 400).map((d: any) => <tr key={d.keyword + d.mall}><td><a href={`/lead-rank?kw=${encodeURIComponent(d.keyword)}`} style={{ fontWeight: 700 }}>{d.keyword}</a></td><td><b>{d.mall}</b></td><td className="cell-sub" style={{ maxWidth: 320 }}>{d.url ? <a href={d.url} target="_blank" rel="noreferrer">{d.title || '상품 열기'}</a> : d.title}</td><td className="num">{d.rank_prev}위</td><td className="num" style={{ fontWeight: 700 }}>{d.rank_now > 100 ? '100위 밖' : `${d.rank_now}위`}</td><td className="num" style={{ color: R, fontWeight: 800 }}>{d.rank_now > 100 ? '이탈' : `▼${d.rank_now - d.rank_prev}`}</td><td style={{ whiteSpace: 'nowrap' }}>{d.phone ? <span className="num" style={{ fontWeight: 700 }}>{d.phone}</span> : <span style={{ color: M }}>없음</span>}{d.email && <div className="cell-sub">{d.email}</div>}{(d.rep || d.company) && <div className="cell-sub">{[d.company, d.rep].filter(Boolean).join(' · ')}</div>}{(d.src || d.lead_status) && <div className="cell-sub">{[d.src, LEAD_ST[d.lead_status]].filter(Boolean).join(' · ')}</div>}</td></tr>)}
           </tbody></table></div> : <div style={{ padding: 24 }}><Empty>아직 없습니다. 같은 키워드를 이틀 이상 조회해야 비교할 수 있습니다.</Empty></div>}
         </Section> : <>
           <Section title={<>‘{sel}’ <a href="/lead-rank" style={{ fontSize: 12.5, fontWeight: 500, marginLeft: 8 }}>← 전체 하락 업체</a></>} sub={cur ? `${md(cur.day)} ${hm(cur.fetched_at)} 조회 · ${cur.n}개${prev ? ` · ${md(prev.day)} 기록과 비교` : ' · 비교할 전날 기록 없음'}` : '아직 조회한 기록이 없습니다'}>
@@ -75,6 +79,7 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
               <span className="pill" style={{ background: '#FEF0C7', color: '#B54708' }}>{PAGE1}위 안에서 이탈 {gone.length}</span>
               <span className="pill" style={{ background: '#D1FADF', color: '#027A48' }}>상승 {rows.filter(x => x.was != null && x.was - x.r >= MIN_DROP).length}</span>
               <span className="pill">새로 들어옴 {prev ? rows.filter(x => x.was == null).length : '-'}</span>
+              <span className="pill" style={selMalls.length && selPhone / selMalls.length < LOW_COV ? { background: '#FEE4E2', color: '#B42318' } : { background: '#E0EAFF', color: '#3538CD' }}>전화 있음 {selPhone} / 몰 {selMalls.length} (가격비교 제외)</span>
             </div> : <Empty>이 키워드는 아직 조회되지 않았습니다.</Empty>}
           </Section>
           {cur && <Section title="순위표" sub={`오늘 순위 순 · 날짜별 순위 (최근 ${snaps.length}일) · 화살표는 그 전 기록 대비 · 아래쪽은 ${PAGE1}위 안에 있다가 100위 밖으로 나간 곳`} flush>
@@ -83,7 +88,7 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
                 return <tr key={gi + x.p} style={big ? { background: '#FFF5F4' } : undefined}>
                   <td style={{ position: 'sticky', left: 0, background: big ? '#FFF5F4' : '#fff', zIndex: 1, maxWidth: 380 }}>
                     <div style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.u ? <a href={x.u} target="_blank" rel="noreferrer">{x.t || '상품 열기'}</a> : x.t}</div>
-                    <div className="cell-sub">{x.m || '가격비교'}{x.m && phoneOf.get(x.m) ? <span className="num" style={{ marginLeft: 8, fontWeight: 700, color: '#101828' }}>{phoneOf.get(x.m)}</span> : null}</div>
+                    <div className="cell-sub">{x.m || '가격비교'}{x.m ? phoneOf.get(x.m) ? <span className="num" style={{ marginLeft: 8, fontWeight: 700, color: '#101828' }}>{phoneOf.get(x.m)}</span> : <span style={{ marginLeft: 8, color: R, fontWeight: 600 }}>전화 없음</span> : null}</div>
                   </td>
                   {rs.map((r, i) => { const older = rs[i + 1]; const dd = r != null && older != null ? older - r : null; const outNow = r == null && i < snaps.length && (i === 0 ? out : false);
                     return <td key={i} className="num" style={{ fontWeight: 800, color: tone(r), whiteSpace: 'nowrap' }}>{r ?? (outNow ? '밖' : '–')}{dd != null && dd !== 0 && <span style={{ color: dd > 0 ? G : R, fontSize: 11.5, marginLeft: 1 }}>{dd > 0 ? '↑' : '↓'}</span>}</td>; })}

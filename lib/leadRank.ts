@@ -86,7 +86,7 @@ export async function leadRankTick(budgetMs: number): Promise<string> {
   if (budgetMs < 30000) return 'nobudget';
   const { day, hm } = kst(); if (hm < START_HM || hm >= END_HM) return 'off';
   const sb = admin(); const cfg = await leadRankCfg(sb); if (!cfg.on || !cfg.user) return 'paused';
-  const kws = await todo(sb, day, 400); if (!kws.length) { await cleanup(sb, day); return 'done'; }
+  const kws = await todo(sb, day, 400); if (!kws.length) { await cleanup(sb, day); const c = await coverageOnce(sb, day); return 'done' + (c ? ' ' + c : ''); }
   const r = await runBatch(sb, kws, cfg.user, day, cfg.conc, Date.now() + budgetMs - 25000);
   // 거의 다 실패하면(막힘·한도) 동시 조회 수를 하나 줄이고, 1개에서도 실패하면 멈춘 뒤 사유를 남긴다
   if (r.bad >= 5 && r.bad > r.ok * 2) {
@@ -103,12 +103,37 @@ async function cleanup(sb: Sb, day: string) {
 }
 export const kstNow = kst;
 
-export type DropRow = { keyword: string; mall: string; url: string; title: string; rank_prev: number; rank_now: number; prev_day: string; phone: string; email: string; src: string; lead_status: string };
+export type DropRow = { keyword: string; mall: string; url: string; title: string; rank_prev: number; rank_now: number; prev_day: string; phone: string; email: string; src: string; lead_status: string; company: string; rep: string; store_url: string };
 /** 그날 하락 업체 전부 + 이미 갖고 있는 연락처 (0111 lead_drop_contacts — 함수가 없으면 연락처 없이) */
 export async function dropsWithContacts(sb: Sb, day: string): Promise<{ rows: DropRow[]; hasFn: boolean }> {
   const all: any[] = []; for (let i = 0; i < 30; i++) { const { data } = await sb.from('lead_kw_drop').select('keyword,mall,url,title,rank_prev,rank_now,prev_day').eq('day', day).order('keyword').order('rank_prev').range(i * 1000, i * 1000 + 999); all.push(...(data ?? [])); if ((data ?? []).length < 1000) break; }
   const by = new Map<string, any>(); let hasFn = true;
   for (let i = 0; i < 30; i++) { const { data, error } = await sb.rpc('lead_drop_contacts', { p_day: day }).range(i * 1000, i * 1000 + 999); if (error) { hasFn = false; break; } (data ?? []).forEach((x: any) => by.set(x.mall, x)); if ((data ?? []).length < 1000) break; }
-  return { hasFn, rows: all.map(d => { const c = by.get(d.mall); return { ...d, phone: c?.phone ?? '', email: c?.email ?? '', src: c?.src ?? '', lead_status: c?.lead_status ?? '' }; }) };
+  return { hasFn, rows: all.map(d => { const c = by.get(d.mall); return { ...d, phone: c?.phone ?? '', email: c?.email ?? '', src: c?.src ?? '', lead_status: c?.lead_status ?? '', company: c?.company ?? '', rep: c?.rep ?? '', store_url: c?.store_url ?? '' }; }) };
 }
 export const LEAD_ST: Record<string, string> = { new: '콜 리스트 대기', assigned: '배분됨', called: '부재', interested: '관심', rejected: '거절', won: '계약', excluded: '제외' };
+
+export const LOW_COV = 0.3, LOW_MIN_MALLS = 10;   // 몰 10곳 이상인 키워드에서 전화 있는 곳이 30% 미만이면 '전화 부족'
+/** 키워드별 연락처 현황 다시 계산 (0113 lead_kw_coverage_refresh) */
+export async function refreshCoverage(sb: Sb, day: string): Promise<{ ok: boolean; msg: string; keywords: number; malls: number; phone: number }> {
+  const { data, error } = await sb.rpc('lead_kw_coverage_refresh', { p_day: day });
+  if (error) return { ok: false, msg: error.message.includes('lead_kw_coverage_refresh') ? 'SQL 0113 을 먼저 실행하세요' : error.message, keywords: 0, malls: 0, phone: 0 };
+  const j = (data ?? {}) as any; return { ok: true, msg: '', keywords: Number(j.keywords) || 0, malls: Number(j.malls) || 0, phone: Number(j.phone) || 0 };
+}
+/** 그날 수집이 다 끝난 뒤 한 번: 현황 계산 → 전화 부족 키워드가 있으면 총괄·대표에게 알림 */
+async function coverageOnce(sb: Sb, day: string): Promise<string> {
+  const { data: st } = await sb.from('app_settings').select('value').eq('key', 'leadrank_cov_day').maybeSingle(); if (String(st?.value ?? '').replace(/"/g, '') === day) return '';
+  const r = await refreshCoverage(sb, day); if (!r.ok) return 'cov-err';
+  await setCfg(sb, 'leadrank_cov_day', day);
+  const { data: low } = await sb.from('lead_kw').select('keyword,cov_malls,cov_phone').eq('active', true).eq('cov_day', day).gte('cov_malls', LOW_MIN_MALLS).order('cov_malls', { ascending: false }).limit(4000);
+  const bad = (low ?? []).filter((k: any) => k.cov_phone / k.cov_malls < LOW_COV);
+  if (bad.length) { const { data: us } = await sb.from('profiles').select('id').in('role', ['admin', 'head']).eq('is_active', true);
+    if (us?.length) await sb.from('notifications').insert(us.map((u: any) => ({ user_id: u.id, kind: 'alert', title: `📵 전화번호가 부족한 키워드 ${bad.length}개`, body: `상위 100위 몰 중 전화 있는 곳이 ${Math.round(LOW_COV * 100)}% 미만: ${bad.slice(0, 8).map((k: any) => `${k.keyword}(${k.cov_phone}/${k.cov_malls})`).join(', ')}${bad.length > 8 ? ' 외' : ''} · 전체 ${r.phone.toLocaleString()}/${r.malls.toLocaleString()}곳`, link: '/lead-rank' }))); }
+  return `cov ${r.phone}/${r.malls} low ${bad.length}`;
+}
+/** 몰 이름 목록 → 갖고 있는 연락처 (0113 lead_mall_lookup — 함수가 없으면 빈 값) */
+export async function mallLookup(sb: Sb, malls: string[]): Promise<Map<string, { phone: string; email: string; src: string }>> {
+  const out = new Map<string, { phone: string; email: string; src: string }>(); const list = [...new Set(malls.filter(Boolean))]; if (!list.length) return out;
+  const { data, error } = await sb.rpc('lead_mall_lookup', { p_malls: list }); if (error) return out;
+  (data ?? []).forEach((x: any) => out.set(x.mall, { phone: x.phone ?? '', email: x.email ?? '', src: x.src ?? '' })); return out;
+}
