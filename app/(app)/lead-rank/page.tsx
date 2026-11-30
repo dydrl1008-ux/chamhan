@@ -28,7 +28,8 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
   const list: Kw[] = kwAll.map(k => ({ keyword: k.keyword, active: k.active, state: !k.active ? 'off' : k.last_day === day ? 'done' : (k.try_day === day && k.fail > 0) ? 'fail' : 'wait', drops: dropBy[k.keyword] ?? 0, prio: k.prio ?? 0, last: md(k.last_day), err: k.last_err ?? '' }));
   // 고른 키워드의 순위표: 가장 최근 기록 + 그 전 기록
   const sel = (searchParams.kw ?? '').trim(); let cur: any = null, prev: any = null;
-  if (sel) { const { data } = await sb.from('lead_kw_snap').select('day,items,n,fetched_at').eq('keyword', sel).order('day', { ascending: false }).limit(2); cur = data?.[0] ?? null; prev = data?.[1] ?? null; }
+  let snaps: any[] = [];
+  if (sel) { const { data } = await sb.from('lead_kw_snap').select('day,items,n,fetched_at').eq('keyword', sel).order('day', { ascending: false }).limit(8); snaps = data ?? []; cur = snaps[0] ?? null; prev = snaps[1] ?? null; }
   const rows: (Item & { was: number | null })[] = []; const gone: Item[] = [];
   if (cur) {
     const pPid = new Map<string, number>(), pMall = new Map<string, number>(); ((prev?.items ?? []) as Item[]).forEach(x => { if (x.p && !pPid.has(x.p)) pPid.set(x.p, x.r); if (x.m && !pMall.has(x.m)) pMall.set(x.m, x.r); });
@@ -36,6 +37,12 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
     ((prev?.items ?? []) as Item[]).forEach(x => { if (x.r <= PAGE1 && !(x.p && nPid.has(x.p)) && !(x.m && nMall.has(x.m))) gone.push(x); });
   }
   const selDrops = dropAll.filter(d => d.keyword === sel);
+  // 날짜별 순위 (상품번호 우선, 없으면 몰 이름) — rank-ykad 처럼 상품 한 줄에 날짜가 옆으로
+  const idx = snaps.map(sn => { const byP = new Map<string, number>(), byM = new Map<string, number>(); (sn.items as Item[]).forEach(x => { if (x.p && !byP.has(x.p)) byP.set(x.p, x.r); if (x.m && !byM.has(x.m)) byM.set(x.m, x.r); }); return { byP, byM }; });
+  const rankAt = (x: Item, i: number): number | null => (x.p && idx[i].byP.get(x.p)) || (x.m && idx[i].byM.get(x.m)) || null;
+  const grid: Item[] = [...rows, ...gone];
+  const phoneOf = new Map<string, string>(); selDrops.forEach(d => { if (d.phone) phoneOf.set(d.mall, d.phone); });
+  const tone = (r: number | null) => r == null ? '#98A2B3' : r <= 10 ? '#039855' : r <= PAGE1 ? '#4E5BA6' : r <= 70 ? '#B54708' : '#B42318';
   const card = (k: string, v: React.ReactNode, s: React.ReactNode, color = '#101828') => <div key={k} className="card" style={{ padding: '14px 16px' }}><div style={{ fontSize: 12.5, color: M, fontWeight: 600 }}>{k}</div><div className="num" style={{ fontSize: 26, fontWeight: 800, color, lineHeight: 1.25 }}>{v}</div><div style={{ fontSize: 12, color: M }}>{s}</div></div>;
   return <div style={{ display: 'grid', gap: 18 }}>
     <PageHeader title="콜 리스트 순위 수집" badge={<span className="pill">1단계 · 시험</span>}
@@ -70,20 +77,17 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
               <span className="pill">새로 들어옴 {prev ? rows.filter(x => x.was == null).length : '-'}</span>
             </div> : <Empty>이 키워드는 아직 조회되지 않았습니다.</Empty>}
           </Section>
-          {cur && <Section title="순위표" sub="상위 100위 · 변동은 전날 기록 대비" flush>
-            <div className="tbl-wrap" style={{ maxHeight: 760, overflow: 'auto' }}><table><thead><tr><th className="num" style={{ width: 56 }}>순위</th><th className="num" style={{ width: 84 }}>변동</th><th>몰</th><th>상품</th><th className="num">리뷰</th></tr></thead><tbody>
-              {rows.map(x => { const d = x.was == null ? null : x.was - x.r; const big = d != null && d <= -MIN_DROP && x.was! <= PAGE1 && !!x.m;
-                return <tr key={x.r + x.p} style={big ? { background: '#FFF5F4' } : x.r === PAGE1 ? { borderBottom: '2px solid #D0D5DD' } : undefined}>
-                  <td className="num" style={{ fontWeight: 800 }}>{x.r}</td>
-                  <td className="num" style={{ fontWeight: 700, color: d == null ? B : d > 0 ? G : d < 0 ? R : M }}>{!prev ? '-' : d == null ? 'NEW' : d > 0 ? `▲${d}` : d < 0 ? `▼${-d}` : '–'}{d != null && d !== 0 && <span style={{ color: M, fontWeight: 400, fontSize: 11.5, marginLeft: 4 }}>{x.was}위</span>}</td>
-                  <td>{x.m ? <b>{x.m}</b> : <span style={{ color: M }}>가격비교</span>}</td>
-                  <td className="cell-sub" style={{ maxWidth: 380 }}>{x.u ? <a href={x.u} target="_blank" rel="noreferrer">{x.t || '상품 열기'}</a> : x.t}</td>
+          {cur && <Section title="순위표" sub={`오늘 순위 순 · 날짜별 순위 (최근 ${snaps.length}일) · 화살표는 그 전 기록 대비 · 아래쪽은 ${PAGE1}위 안에 있다가 100위 밖으로 나간 곳`} flush>
+            <div className="tbl-wrap" style={{ maxHeight: 780, overflow: 'auto' }}><table style={{ minWidth: 520 + snaps.length * 64 }}><thead><tr><th style={{ position: 'sticky', left: 0, background: '#F9FAFB', zIndex: 1, minWidth: 320 }}>상품 · 몰</th>{snaps.map(sn => <th key={sn.day} className="num" style={{ width: 64 }}>{md(sn.day)}</th>)}<th className="num">리뷰</th></tr></thead><tbody>
+              {grid.map((x, gi) => { const rs = snaps.map((_, i) => rankAt(x, i)); const out = gi >= rows.length; const d0 = rs[0] != null && rs[1] != null ? rs[1]! - rs[0]! : null; const big = !!x.m && ((out) || (d0 != null && d0 <= -MIN_DROP && rs[1]! <= PAGE1));
+                return <tr key={gi + x.p} style={big ? { background: '#FFF5F4' } : undefined}>
+                  <td style={{ position: 'sticky', left: 0, background: big ? '#FFF5F4' : '#fff', zIndex: 1, maxWidth: 380 }}>
+                    <div style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.u ? <a href={x.u} target="_blank" rel="noreferrer">{x.t || '상품 열기'}</a> : x.t}</div>
+                    <div className="cell-sub">{x.m || '가격비교'}{x.m && phoneOf.get(x.m) ? <span className="num" style={{ marginLeft: 8, fontWeight: 700, color: '#101828' }}>{phoneOf.get(x.m)}</span> : null}</div>
+                  </td>
+                  {rs.map((r, i) => { const older = rs[i + 1]; const dd = r != null && older != null ? older - r : null; const outNow = r == null && i < snaps.length && (i === 0 ? out : false);
+                    return <td key={i} className="num" style={{ fontWeight: 800, color: tone(r), whiteSpace: 'nowrap' }}>{r ?? (outNow ? '밖' : '–')}{dd != null && dd !== 0 && <span style={{ color: dd > 0 ? G : R, fontSize: 11.5, marginLeft: 1 }}>{dd > 0 ? '↑' : '↓'}</span>}</td>; })}
                   <td className="num">{x.v ? x.v.toLocaleString() : '-'}</td></tr>; })}
-            </tbody></table></div>
-          </Section>}
-          {gone.length > 0 && <Section title={`${PAGE1}위 안에 있다가 100위 밖으로 나간 곳`} sub={`${md(prev?.day)} 기준 순위`} flush>
-            <div className="tbl-wrap"><table><thead><tr><th className="num" style={{ width: 80 }}>이전 순위</th><th>몰</th><th>상품</th></tr></thead><tbody>
-              {gone.map(x => <tr key={x.r + x.p}><td className="num" style={{ fontWeight: 700 }}>{x.r}위</td><td>{x.m ? <b>{x.m}</b> : <span style={{ color: M }}>가격비교</span>}</td><td className="cell-sub">{x.u ? <a href={x.u} target="_blank" rel="noreferrer">{x.t || '상품 열기'}</a> : x.t}</td></tr>)}
             </tbody></table></div>
           </Section>}
         </>}
