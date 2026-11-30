@@ -85,25 +85,15 @@ export default async function CallsPage({ searchParams }: { searchParams: { u?: 
   const interested = (follow ?? []) as Lead[]; const wonL = (wonRows ?? []) as Lead[];
   const all = [...t, ...interested, ...wonL].filter((x, i, a) => a.findIndex(y => y.id === x.id) === i);
   const ids = all.map(x => x.id);
-  // 이메일 — 콜 리스트 업체에는 메일이 없어서, 스토어 주소가 같은 업체를 키워드 콜 리스트·메일 발송 대상에서 찾아 붙인다 (주소 없는 업체는 안 붙임)
-  try {
-    const urlKey = (u: string) => String(u ?? '').trim().replace(/^https?:\/\/(www\.|m\.)?|\/+$|\?.*$/g, '').toLowerCase();
-    const keyOf = new Map<number, string>(); // 스토어 주소 칸이 비어 있으면 상품 주소(smartstore·brand .naver.com/스토어/products/번호)에서 스토어 부분만 떼어 쓴다
-    const fromProduct = (u: string) => { const m = urlKey(u).match(/^((?:smartstore|brand)\.naver\.com\/[^/]+)\/products\//); return m && !/\/(products|main|category|inflow|i)$/.test(m[1]) ? m[1] : ''; };
-    all.forEach(x => { const k = urlKey(x.store_url) || fromProduct(x.product_url ?? ''); if (k) keyOf.set(x.id, k); });
-    const keys = [...new Set(keyOf.values())]; const em = new Map<string, string>();
-    // 주소가 길어 한 번에 많이 물으면 요청이 잘린다 → 40개씩 나눠 동시에
-    const parts: string[][] = []; for (let i = 0; i < keys.length; i += 40) parts.push(keys.slice(i, i + 40));
-    const got = await Promise.all(parts.flatMap(part => [
-      adm.from('mail_targets').select('store_key,email').in('store_key', part).neq('email', ''),
-      adm.from('kw_contacts').select('store_key,email').in('store_key', part).neq('email', ''),
-    ]));
-    got.forEach((r, i) => { if (i % 2 === 0) (r.data ?? []).forEach((x: any) => em.set(x.store_key, x.email)); });
-    got.forEach((r, i) => { if (i % 2 === 1) (r.data ?? []).forEach((x: any) => em.set(x.store_key, x.email)); });   // 둘 다 있으면 키워드 콜 리스트 쪽
-    [...t, ...interested, ...wonL].forEach(x => { const e = em.get(keyOf.get(x.id) ?? ''); if (e) x.email = e; });   // 탭마다 같은 업체가 따로 들어 있어 전부에 붙임
-  } catch { /* 메일은 못 붙여도 리스트는 그대로 */ }
   // 사람당 1,000곳 넘게 배분되면 한 번에 다 조회하다 화면이 안 열림 → 이력은 300개씩 나눠서, 지수는 앞쪽(점수 높은 순) 200곳 + 관심·계약만
   const chunks: number[][] = []; for (let i = 0; i < ids.length; i += 300) chunks.push(ids.slice(i, i + 300));
+  // 이메일 — 콜 리스트 업체에는 메일·스토어 주소가 없다 → 같은 상품번호(메일 발송 대상), 없으면 같은 전화번호로 찾아 붙인다 (0109 lead_emails)
+  try {
+    const em = new Map<number, { email: string; via: string }>();
+    const got = await Promise.all(chunks.length ? chunks.map(c => adm.rpc('lead_emails', { p_ids: c })) : []);
+    got.forEach(r => (r.data ?? []).forEach((x: any) => em.set(Number(x.lead_id), { email: x.email, via: x.via })));
+    [...t, ...interested, ...wonL].forEach(x => { const e = em.get(x.id); if (e) { x.email = e.email; x.email_via = e.via; } });   // 탭마다 같은 업체가 따로 들어 있어 전부에 붙임
+  } catch { /* 메일은 못 붙여도 리스트는 그대로 */ }
   const hist = (await Promise.all(chunks.map(c => rd.from('lead_contacts').select('lead_id,user_id,round,status,note,created_at').in('lead_id', c).order('created_at', { ascending: false }).limit(1000)))).flatMap(r => r.data ?? []).sort((a: any, b: any) => a.created_at < b.created_at ? 1 : -1);
   const uids = [...new Set((hist ?? []).map((h: any) => h.user_id).filter(Boolean))];
   const { data: names } = uids.length ? await supabaseAdmin().from('profiles').select('id,name').in('id', uids) : { data: [] as any[] };   // 다른 팀 사람 이름도 보이게 (RLS 우회, 이름만)
