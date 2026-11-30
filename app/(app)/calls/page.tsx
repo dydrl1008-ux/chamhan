@@ -90,14 +90,14 @@ export default async function CallsPage({ searchParams }: { searchParams: { u?: 
     const urlKey = (u: string) => String(u ?? '').trim().replace(/^https?:\/\/(www\.|m\.)?|\/+$|\?.*$/g, '').toLowerCase();
     const keyOf = new Map<number, string>(); all.forEach(x => { const k = urlKey(x.store_url); if (k) keyOf.set(x.id, k); });
     const keys = [...new Set(keyOf.values())]; const em = new Map<string, string>();
-    for (let i = 0; i < keys.length; i += 200) {
-      const part = keys.slice(i, i + 200);
-      const [{ data: a }, { data: b }] = await Promise.all([
-        adm.from('mail_targets').select('store_key,email').in('store_key', part).neq('email', ''),
-        adm.from('kw_contacts').select('store_key,email').in('store_key', part).neq('email', ''),
-      ]);
-      (a ?? []).forEach((r: any) => em.set(r.store_key, r.email)); (b ?? []).forEach((r: any) => em.set(r.store_key, r.email));   // 둘 다 있으면 키워드 콜 리스트 쪽
-    }
+    // 주소가 길어 한 번에 많이 물으면 요청이 잘린다 → 40개씩 나눠 동시에
+    const parts: string[][] = []; for (let i = 0; i < keys.length; i += 40) parts.push(keys.slice(i, i + 40));
+    const got = await Promise.all(parts.flatMap(part => [
+      adm.from('mail_targets').select('store_key,email').in('store_key', part).neq('email', ''),
+      adm.from('kw_contacts').select('store_key,email').in('store_key', part).neq('email', ''),
+    ]));
+    got.forEach((r, i) => { if (i % 2 === 0) (r.data ?? []).forEach((x: any) => em.set(x.store_key, x.email)); });
+    got.forEach((r, i) => { if (i % 2 === 1) (r.data ?? []).forEach((x: any) => em.set(x.store_key, x.email)); });   // 둘 다 있으면 키워드 콜 리스트 쪽
     [...t, ...interested, ...wonL].forEach(x => { const e = em.get(keyOf.get(x.id) ?? ''); if (e) x.email = e; });   // 탭마다 같은 업체가 따로 들어 있어 전부에 붙임
   } catch { /* 메일은 못 붙여도 리스트는 그대로 */ }
   // 사람당 1,000곳 넘게 배분되면 한 번에 다 조회하다 화면이 안 열림 → 이력은 300개씩 나눠서, 지수는 앞쪽(점수 높은 순) 200곳 + 관심·계약만
