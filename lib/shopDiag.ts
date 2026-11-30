@@ -94,8 +94,17 @@ export function talkText(a: { honor?: string; main: KwRow | undefined; self: Ite
 }
 
 // ── 키워드로 보기 — 상품 주소 없이, 그 키워드 100위 안 업체마다 같은 규칙으로 문구를 만든다 (가격비교는 업체가 특정되지 않아 제외) ──
+/** 키워드 공통 문구 — 그 키워드의 어느 업체에나 그대로 보낼 수 있게, 업체 숫자 없이 10위권 기준만 담는다 */
+export function kwCommonTalk(keyword: string, b: Base | null, honor?: string): string {
+  if (!b) return ''; const h = (honor ?? '').trim() || '대표님';
+  const L = [`${h}, '${keyword}' 키워드 기준으로 정리해 드립니다.`, '', `■ '${keyword}' 10위권 기준 (오늘 조회)`,
+    `· 클릭 지수 ${f1(b.click)}`, `· 판매 지수 ${f1(b.sale)}`, `· 리뷰 ${num(b.review)}개`, `· 찜 ${num(b.keep)}`];
+  if (b.price > 0) L.push(`· 가격 ${num(b.price)}원`);
+  L.push('', '10위권에 있는 상품들은 위 항목이 이 수준으로 채워져 있습니다.', '판매 중인 상품 주소를 보내 주시면 같은 항목으로 어디가 비어 있는지 비교해서 정리해 드리겠습니다.');
+  return L.join('\n');
+}
 export type KwTalk = { rank: number; mall: string; title: string; link: string; gaps: string[]; count: number; talk: string };
-export async function kwTalks(keywordIn: string, userId: string, honor?: string): Promise<{ keyword: string; fetched_at: string; cached: boolean; total: number; base: Base | null; rows: KwTalk[] }> {
+export async function kwTalks(keywordIn: string, userId: string, honor?: string): Promise<{ keyword: string; fetched_at: string; cached: boolean; total: number; base: Base | null; common: string; rows: KwTalk[] }> {
   const keyword = String(keywordIn ?? '').trim().replace(/\s+/g, ' '); if (!keyword) throw new Error('키워드를 넣어 주세요');
   const r = await search(keyword, userId); const ps = r.products.filter(p => p.rank > 0).sort((a, b) => a.rank - b.rank); const b = baseline(ps);
   const seen = new Set<string>(); const rows: KwTalk[] = [];
@@ -106,5 +115,5 @@ export async function kwTalks(keywordIn: string, userId: string, honor?: string)
     const gaps: string[] = []; if (b) { if (me.click < b.click) gaps.push('클릭'); if (me.sale < b.sale) gaps.push('판매'); if (me.review < b.review) gaps.push('리뷰'); if (me.keep < b.keep) gaps.push('찜'); if (b.price > 0 && me.price > b.price * 1.15) gaps.push('가격'); }
     rows.push({ rank: p.rank, mall: p.mallName, title: p.productTitle, link: (p.link || '').split('?')[0], gaps, count: same.length + 1, talk: talkText({ honor, main, self: me, title: p.productTitle }) });
   }
-  return { keyword, fetched_at: r.fetched_at, cached: r.cached, total: ps.length, base: b, rows };
+  return { keyword, fetched_at: r.fetched_at, cached: r.cached, total: ps.length, base: b, common: kwCommonTalk(keyword, b, honor), rows };
 }

@@ -7,7 +7,7 @@ const admin = () => createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.
 type Sb = ReturnType<typeof admin>;
 export const PAGE1 = 40, MIN_DROP = 10, GONE = 101, MIN_ROWS = 40, MAX_GONE_RATIO = 0.5, KEEP_DAYS = 8, MAX_FAIL = 3;
 export const START_HM = '07:00', END_HM = '20:30';
-export type Item = { r: number; p: string; m: string; u: string; t: string; v: number };
+export type Item = { r: number; p: string; m: string; u: string; t: string; v: number; c?: number; s?: number; q?: number; k?: number; w?: number };   // c 클릭 지수 · s 판매 지수 · q 품질 지수 · k 찜 · w 가격 (11/30 부터 같이 저장 — 지수 하락 비교용)
 const kst = () => { const d = new Date(Date.now() + 9 * 3600e3).toISOString(); return { day: d.slice(0, 10), hm: d.slice(11, 16) }; };
 const pidOf = (u: string) => (u.match(/\/(?:products|catalog)\/(\d+)/) ?? [])[1] ?? '';
 
@@ -25,7 +25,7 @@ export async function fetchOne(sb: Sb, kw: string, userId: string, day: string):
   const { data: hit } = await sb.from('nsc_searches').select('fetched_at').eq('keyword', kw).maybeSingle();
   const today = !!hit && new Date(new Date(hit.fetched_at).getTime() + 9 * 3600e3).toISOString().slice(0, 10) === day;
   const res = await search(kw, userId, !today, true);
-  const items: Item[] = (res.products ?? []).filter(p => p.rank > 0).map(p => ({ r: p.rank, p: pidOf(p.link), m: (p.mallName || '').trim(), u: (p.link || '').split('?')[0].slice(0, 300), t: (p.productTitle || '').slice(0, 80), v: p.reviewCount || 0 })).sort((a, b) => a.r - b.r);
+  const items: Item[] = (res.products ?? []).filter(p => p.rank > 0).map(p => ({ r: p.rank, p: pidOf(p.link), m: (p.mallName || '').trim(), u: (p.link || '').split('?')[0].slice(0, 300), t: (p.productTitle || '').slice(0, 80), v: p.reviewCount || 0, c: p.hitStarScore || 0, s: p.saleStarScore || 0, q: p.qualityStarScore || 0, k: p.keepCnt || 0, w: p.lowPrice || 0 })).sort((a, b) => a.r - b.r);
   if (!items.length) throw new Error('결과 없음');
   const ms = Date.now() - t0;
   await sb.from('lead_kw_snap').upsert({ keyword: kw, day, items, n: items.length, fetched_at: new Date().toISOString() }, { onConflict: 'keyword,day' });
