@@ -4,6 +4,8 @@ import { getProfile } from '@/lib/auth/session';
 import { PageHeader, Section, Empty } from '@/components/ui';
 import { mallLookup, claimsFor, LEAD_ST, PAGE1, MIN_DROP, type Item } from '@/lib/leadRank';
 import ClaimBtn from '../ClaimBtn';
+import KwCtxCard from '@/components/KwCtxCard';
+import { kwContext } from '@/lib/kwContext';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 const G = '#12B76A', R = '#F04438', M = '#667085';
@@ -20,10 +22,11 @@ export default async function Page({ searchParams }: { searchParams: { mall?: st
   if (!mall || !kw) return <div style={{ display: 'grid', gap: 14 }}><PageHeader title="한 장 요약" /><div className="card"><Empty>순위표에서 업체의 「요약」을 눌러 들어와 주세요.</Empty></div></div>;
   const boss = p.role === 'admin' || p.role === 'head';
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
-  const [{ data: snapsD }, look, claims, { data: up }] = await Promise.all([
+  const [{ data: snapsD }, look, claims, { data: up }, ctx] = await Promise.all([
     sb.from('lead_kw_snap').select('day,items,fetched_at').eq('keyword', kw).order('day', { ascending: false }).limit(8),
     mallLookup(sb, [mall]), claimsFor(sb, [mall]),
     sb.from('lead_mall_contacts').select('company,rep,store_url').eq('mall', mall).limit(1),
+    kwContext(kw, { cases: true }),
   ]);
   const claim = claims.get(mall); if (claim && !boss && claim.user_id !== p.id) return <div style={{ display: 'grid', gap: 14 }}><PageHeader title="한 장 요약" /><div className="card"><Empty>다른 직원이 가져간 업체입니다.</Empty></div></div>;
   const snaps = (snapsD ?? []) as { day: string; items: Item[]; fetched_at: string }[]; const cur = snaps[0], prev = snaps[1];
@@ -82,6 +85,7 @@ export default async function Page({ searchParams }: { searchParams: { mall?: st
   if (gapN.length) pts.push(`${okN.length ? okN.join('·') + '은(는) 10위권 수준인데 ' : ''}${gapN.join('·')}이(가) 비어 있습니다`); else if (cmp.length) pts.push('주요 항목이 모두 10위권 수준입니다');
   if (scDrop.length) pts.push(`전날보다 지수가 내려갔습니다 (${scDrop.join(', ')})`);
   const oDrop = others.filter(o => o.was != null && (o.now == null || o.now - o.was >= MIN_DROP)); if (oDrop.length) pts.push(`다른 키워드에서도 같이 내려갔습니다 (${oDrop.slice(0, 3).map(o => o.keyword).join(', ')})`);
+  ctx.lines.slice(0, 2).forEach(t => pts.push(`'${kw}' ${t}`));
   if (won) pts.push('계약 이력이 있는 업체입니다 — 통화 전 확인'); else if (rejected) pts.push('거절 이력이 있습니다 — 통화 전 확인');
   const tone = (r: number | null) => r == null ? '#98A2B3' : r <= 10 ? '#039855' : r <= PAGE1 ? '#4E5BA6' : r <= 70 ? '#B54708' : R;
   const daysLeft = (u: string) => Math.max(0, Math.ceil((new Date(u).getTime() - Date.now()) / 86400e3));
@@ -116,6 +120,7 @@ export default async function Page({ searchParams }: { searchParams: { mall?: st
       {cmp.length ? <div style={{ display: 'grid', gap: 6 }}>{cmp.map(x => <div key={x.name} style={{ display: 'grid', gridTemplateColumns: '90px 1fr 120px', gap: 10, alignItems: 'center' }}><span>{x.name}</span><span className="num"><b>{x.mine}</b> <span style={sub}>/ {x.base}</span></span><b style={{ color: x.ok ? '#067647' : '#B54708' }}>{x.tail}</b></div>)}
         {scDrop.length > 0 && <div style={{ color: R, fontWeight: 700, marginTop: 4 }}>전날 대비 지수: {scDrop.join(' · ')} ▼</div>}</div> : <Empty>비교할 지수가 없습니다.</Empty>}
     </Section>
+    <KwCtxCard ctx={ctx} />
     <Section title="다른 키워드에서도" sub="수집 중인 키워드 가운데 이 스토어가 100위 안에 있는 곳 (최근 이틀)">
       {others.length ? <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{others.slice(0, 30).map(o => { const d = o.now != null && o.was != null ? o.now - o.was : null;
         return <a key={o.keyword} className="chip" href={`/lead-rank/store?kw=${encodeURIComponent(o.keyword)}&mall=${encodeURIComponent(mall)}`}>{o.keyword} <b className="num">{o.was != null ? `${o.was}위→` : ''}{o.now != null ? `${o.now}위` : '밖'}</b>{d != null && d !== 0 && <b style={{ color: d > 0 ? R : G, marginLeft: 4 }}>{d > 0 ? `▼${d}` : `▲${-d}`}</b>}</a>; })}</div> : <Empty>다른 키워드에서는 보이지 않습니다.</Empty>}

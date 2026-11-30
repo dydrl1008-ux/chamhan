@@ -3,6 +3,8 @@ import { useState } from 'react';
 import { notify } from '@/components/Toast';
 import type { Diag, Item, Base } from '@/lib/shopDiag';
 import { sdRun, sdSavePrices, type Prices } from './actions';
+import KwCtxCard from '@/components/KwCtxCard';
+import type { KwCtx } from '@/lib/kwContext';
 const won = (n: number) => Math.round(n).toLocaleString('ko-KR'); const f1 = (n: number) => (Math.round(n * 10) / 10).toFixed(1);
 const color = (s: number) => s >= 83 ? '#067647' : s >= 66 ? '#1570EF' : s >= 50 ? '#475467' : s >= 33 ? '#B54708' : '#B42318';
 const copy = async (t: string) => { try { await navigator.clipboard.writeText(t); notify('복사했습니다', 'ok'); } catch { notify('복사 실패 — 직접 선택해서 복사해 주세요', 'bad'); } };
@@ -22,9 +24,9 @@ function Compare({ s, b }: { s: Item; b: Base }) {
 }
 export default function Client({ prices0, boss }: { prices0: Prices; boss: boolean }) {
   const [f, setF] = useState({ url: '', keywords: '', name: '', honor: '대표님' }); const [busy, setBusy] = useState(false); const [d, setD] = useState<Diag | null>(null); const [err, setErr] = useState('');
-  const [talk, setTalk] = useState(''); const [pr, setPr] = useState(prices0);
+  const [talk, setTalk] = useState(''); const [ctx, setCtx] = useState<KwCtx | null>(null); const [pr, setPr] = useState(prices0);
   const [q, setQ] = useState({ goal: '5위 이내', qty: '', days: '10', place: '', placeOn: false });
-  const run = async () => { if (busy) return; setBusy(true); setErr(''); try { const r = await sdRun(f); if (!r.ok) { setErr(r.msg); notify(r.msg, 'bad'); return; } setD(r.diag); setTalk(r.diag.talk); notify(r.msg, 'ok'); } catch (e: any) { setErr('오류: ' + String(e?.message ?? e).slice(0, 100)); } finally { setBusy(false); } };
+  const run = async () => { if (busy) return; setBusy(true); setErr(''); try { const r = await sdRun(f); if (!r.ok) { setErr(r.msg); notify(r.msg, 'bad'); return; } setD(r.diag); setCtx(r.ctx); setTalk(r.diag.talk + (r.ctx?.lines.length ? `\n\n■ '${r.ctx.keyword}' 검색 수요\n` + r.ctx.lines.map(t => '· ' + t).join('\n') : '')); notify(r.msg, 'ok'); } catch (e: any) { setErr('오류: ' + String(e?.message ?? e).slice(0, 100)); } finally { setBusy(false); } };
   const main = d?.rows.find(r => !r.err) ?? null; const sc = d?.scores;
   const qty = Math.max(0, Math.round(Number(q.qty) || 0)); const pl = Math.max(0, Math.round(Number(q.place) || 0)); const shopAmt = qty * pr.shop; const placeAmt = q.placeOn ? Math.round(pl / 100 * pr.place) : 0; const sum = shopAmt + placeAmt;
   const quote = !d || !main ? '' : [`${f.honor.trim() || '대표님'}, 견적 정리해 드립니다.`, '',
@@ -45,6 +47,7 @@ export default function Client({ prices0, boss }: { prices0: Prices; boss: boole
       {err && <div style={{ color: '#B42318' }}>{err}</div>}
     </div>
     {d && sc && <>
+      {ctx && <KwCtxCard ctx={ctx} />}
       <div className="card" style={{ display: 'grid', gap: 14 }}>
         <div style={{ display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' }}><b>진단 요약</b><span>{d.title || '(상품명 확인 안 됨)'}</span>{d.mall && <span className="cell-sub">{d.mall}</span>}<span className="chip">{d.target.kind === 'catalog' ? '가격비교(원부)' : '단일 상품'}</span></div>
         <div style={{ display: 'grid', gridTemplateColumns: 'minmax(150px, 220px) 1fr', gap: 20, alignItems: 'center' }}>

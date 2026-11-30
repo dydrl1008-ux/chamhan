@@ -95,13 +95,14 @@ export function talkText(a: { honor?: string; main: KwRow | undefined; self: Ite
 
 // ── 키워드로 보기 — 상품 주소 없이, 그 키워드 100위 안 업체마다 같은 규칙으로 문구를 만든다 (가격비교는 업체가 특정되지 않아 제외) ──
 /** 키워드 공통 문구 — 그 키워드의 어느 업체에나 그대로 보낼 수 있게, 업체 숫자 없이 키워드 전체 상황만 담는다 (전부 조회된 값의 중앙값·개수) */
-export function kwCommonTalk(keyword: string, ps: Product[], honor?: string): string {
+export function kwCommonTalk(keyword: string, ps: Product[], honor?: string, demand: string[] = []): string {
   const all = ps.filter(p => p.rank > 0); if (all.length < 10) return ''; const h = (honor ?? '').trim() || '대표님';
   const tier = (lo: number, hi: number) => { const g = all.filter(p => p.rank >= lo && p.rank <= hi); return g.length >= 3 ? { n: g.length, click: med(g.map(p => p.hitStarScore)), sale: med(g.map(p => p.saleStarScore)), review: Math.round(med(g.map(p => p.reviewCount))), keep: Math.round(med(g.map(p => p.keepCnt))) } : null; };
   const t1 = tier(1, 10), t2 = tier(11, 40), t3 = tier(41, 100);
   const line = (name: string, t: NonNullable<ReturnType<typeof tier>>) => `· ${name}: 클릭 지수 ${f1(t.click)} / 판매 지수 ${f1(t.sale)} / 리뷰 ${num(t.review)}개 / 찜 ${num(t.keep)}`;
   const L = [`${h}, '${keyword}' 키워드 현재 상황 정리해 드립니다. (오늘 조회 기준)`, '', '■ 순위 구간별 수준 (구간 안 상품들의 중간값)'];
   if (t1) L.push(line('1~10위', t1)); if (t2) L.push(line('11~40위', t2)); if (t3) L.push(line('41~100위', t3));
+  if (demand.length) L.push('', '■ 검색 수요', ...demand.map(t => '· ' + t));
   const top = all[0]; if (top) L.push('', '■ 1위 상품', `· 클릭 지수 ${f1(top.hitStarScore)} / 판매 지수 ${f1(top.saleStarScore)} / 리뷰 ${num(top.reviewCount)}개 / 찜 ${num(top.keepCnt)}${top.lowPrice > 0 ? ` / ${num(top.lowPrice)}원` : ''}`);
   const p1 = all.filter(p => p.rank <= 40); const prices = p1.map(p => p.lowPrice).filter(v => v > 0).sort((x, y) => x - y);
   const cat = p1.filter(isCatalog).length; const fewRev = t1 ? p1.filter(p => !isCatalog(p) && p.reviewCount < Math.max(10, t1.review / 2)).length : 0;
@@ -117,7 +118,7 @@ export function kwCommonTalk(keyword: string, ps: Product[], honor?: string): st
   return L.join('\n');
 }
 export type KwTalk = { rank: number; mall: string; title: string; link: string; gaps: string[]; count: number; talk: string };
-export async function kwTalks(keywordIn: string, userId: string, honor?: string): Promise<{ keyword: string; fetched_at: string; cached: boolean; total: number; base: Base | null; common: string; rows: KwTalk[] }> {
+export async function kwTalks(keywordIn: string, userId: string, honor?: string, demand: string[] = []): Promise<{ keyword: string; fetched_at: string; cached: boolean; total: number; base: Base | null; common: string; rows: KwTalk[] }> {
   const keyword = String(keywordIn ?? '').trim().replace(/\s+/g, ' '); if (!keyword) throw new Error('키워드를 넣어 주세요');
   const r = await search(keyword, userId); const ps = r.products.filter(p => p.rank > 0).sort((a, b) => a.rank - b.rank); const b = baseline(ps);
   const seen = new Set<string>(); const rows: KwTalk[] = [];
@@ -128,5 +129,5 @@ export async function kwTalks(keywordIn: string, userId: string, honor?: string)
     const gaps: string[] = []; if (b) { if (me.click < b.click) gaps.push('클릭'); if (me.sale < b.sale) gaps.push('판매'); if (me.review < b.review) gaps.push('리뷰'); if (me.keep < b.keep) gaps.push('찜'); if (b.price > 0 && me.price > b.price * 1.15) gaps.push('가격'); }
     rows.push({ rank: p.rank, mall: p.mallName, title: p.productTitle, link: (p.link || '').split('?')[0], gaps, count: same.length + 1, talk: talkText({ honor, main, self: me, title: p.productTitle }) });
   }
-  return { keyword, fetched_at: r.fetched_at, cached: r.cached, total: ps.length, base: b, common: kwCommonTalk(keyword, ps, honor), rows };
+  return { keyword, fetched_at: r.fetched_at, cached: r.cached, total: ps.length, base: b, common: kwCommonTalk(keyword, ps, honor, demand), rows };
 }

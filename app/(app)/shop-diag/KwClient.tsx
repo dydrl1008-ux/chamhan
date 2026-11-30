@@ -3,13 +3,15 @@ import { useEffect, useState } from 'react';
 import { notify } from '@/components/Toast';
 import type { KwTalk } from '@/lib/shopDiag';
 import { sdKw } from './actions';
+import KwCtxCard from '@/components/KwCtxCard';
+import type { KwCtx } from '@/lib/kwContext';
 const copy = async (t: string) => { try { await navigator.clipboard.writeText(t); notify('복사했습니다', 'ok'); } catch { notify('복사 실패 — 문구를 펼쳐 직접 선택해서 복사해 주세요', 'bad'); } };
 
 /** 키워드로 보기 — 상품 주소를 못 받은 업체용. 키워드 하나로 100위 안 업체별 문구를 만든다 */
 export default function KwClient({ kw0, mall0 }: { kw0: string; mall0: string }) {
   const [kw, setKw] = useState(kw0); const [honor, setHonor] = useState('대표님'); const [q, setQ] = useState(mall0); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
-  const [res, setRes] = useState<{ keyword: string; fetched_at: string; total: number; common: string; rows: KwTalk[] } | null>(null); const [open, setOpen] = useState<string>(mall0);
-  const run = async (k = kw) => { if (busy || !k.trim()) return; setBusy(true); setErr(''); try { const r = await sdKw({ keyword: k, honor }); if (!r.ok) { setErr(r.msg); return; } setRes(r.res); notify(r.msg, 'ok'); } catch (e: any) { setErr('오류: ' + String(e?.message ?? e).slice(0, 100)); } finally { setBusy(false); } };
+  const [res, setRes] = useState<{ keyword: string; fetched_at: string; total: number; common: string; rows: KwTalk[] } | null>(null); const [open, setOpen] = useState<string>(mall0); const [ctx, setCtx] = useState<KwCtx | null>(null);
+  const run = async (k = kw) => { if (busy || !k.trim()) return; setBusy(true); setErr(''); try { const r = await sdKw({ keyword: k, honor }); if (!r.ok) { setErr(r.msg); return; } setRes(r.res); setCtx(r.ctx); notify(r.msg, 'ok'); } catch (e: any) { setErr('오류: ' + String(e?.message ?? e).slice(0, 100)); } finally { setBusy(false); } };
   useEffect(() => { if (kw0) run(kw0); /* 순위표에서 넘어온 경우 바로 조회 */ // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const nq = q.replace(/\s+/g, '').toLowerCase(); const rows = (res?.rows ?? []).filter(x => !nq || x.mall.replace(/\s+/g, '').toLowerCase().includes(nq));
@@ -27,6 +29,7 @@ export default function KwClient({ kw0, mall0 }: { kw0: string; mall0: string })
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}><b>키워드 공통 멘트</b><span className="help">‘{res.keyword}’ 어느 업체에나 그대로 보낼 수 있는 문구 (업체 숫자 없음)</span><button type="button" className="btn xs" style={{ marginLeft: 'auto' }} onClick={() => copy(res.common)}>멘트 복사</button></div>
       <pre style={{ whiteSpace: 'pre-wrap', margin: 0, fontFamily: 'inherit', fontSize: 13 }}>{res.common}</pre>
     </div>}
+    {res && ctx && <KwCtxCard ctx={ctx} />}
     {res && <div style={{ display: 'grid', gap: 0 }}>
       <div className="cell-sub" style={{ paddingBottom: 6 }}>‘{res.keyword}’ · {new Date(res.fetched_at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} 조회 · 업체 {rows.length}곳{nq ? ` (전체 ${res.rows.length}곳 중)` : ''}</div>
       {rows.map(x => <div key={x.mall} style={{ borderTop: '1px solid var(--line, #EAECF0)', padding: '10px 0', display: 'grid', gap: 6 }}>
