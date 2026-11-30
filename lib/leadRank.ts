@@ -25,7 +25,7 @@ export async function fetchOne(sb: Sb, kw: string, userId: string, day: string):
   const { data: hit } = await sb.from('nsc_searches').select('fetched_at').eq('keyword', kw).maybeSingle();
   const today = !!hit && new Date(new Date(hit.fetched_at).getTime() + 9 * 3600e3).toISOString().slice(0, 10) === day;
   const res = await search(kw, userId, !today, true);
-  const items: Item[] = (res.products ?? []).filter(p => p.rank > 0).map(p => ({ r: p.rank, p: pidOf(p.link), m: (p.mallName || '').trim(), u: (p.link || '').split('?')[0].slice(0, 300), t: (p.productTitle || '').slice(0, 80), v: p.reviewCount || 0, c: p.hitStarScore || 0, s: p.saleStarScore || 0, q: p.qualityStarScore || 0, k: p.keepCnt || 0, w: p.lowPrice || 0 })).sort((a, b) => a.r - b.r);
+  const items: Item[] = (res.products ?? []).filter(p => p.rank > 0).map(p => ({ r: p.rank, p: pidOf(p.link) || (!p.mallName && p.nvmid ? 'c' + p.nvmid : ''), m: (p.mallName || '').trim(), u: (p.link || '').split('?')[0].slice(0, 300), t: (p.productTitle || '').slice(0, 80), v: p.reviewCount || 0, c: p.hitStarScore || 0, s: p.saleStarScore || 0, q: p.qualityStarScore || 0, k: p.keepCnt || 0, w: p.lowPrice || 0 })).sort((a, b) => a.r - b.r);
   if (!items.length) throw new Error('결과 없음');
   const ms = Date.now() - t0;
   await sb.from('lead_kw_snap').upsert({ keyword: kw, day, items, n: items.length, fetched_at: new Date().toISOString() }, { onConflict: 'keyword,day' });

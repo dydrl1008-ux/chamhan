@@ -40,8 +40,9 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
   }
   const selDrops = dropAll.filter(d => d.keyword === sel);
   // 날짜별 순위 (상품번호 우선, 없으면 몰 이름) — rank-ykad 처럼 상품 한 줄에 날짜가 옆으로
-  const idx = snaps.map(sn => { const byP = new Map<string, number>(), byM = new Map<string, number>(); (sn.items as Item[]).forEach(x => { if (x.p && !byP.has(x.p)) byP.set(x.p, x.r); if (x.m && !byM.has(x.m)) byM.set(x.m, x.r); }); return { byP, byM }; });
-  const rankAt = (x: Item, i: number): number | null => (x.p && idx[i].byP.get(x.p)) || (x.m && idx[i].byM.get(x.m)) || null;
+  const idx = snaps.map(sn => { const byP = new Map<string, number>(), byM = new Map<string, number>(), byT = new Map<string, number>(); (sn.items as Item[]).forEach(x => { if (x.p && !byP.has(x.p)) byP.set(x.p, x.r); if (x.m && !byM.has(x.m)) byM.set(x.m, x.r); if (!x.m && x.t && !byT.has(x.t)) byT.set(x.t, x.r); }); return { byP, byM, byT }; });
+  // 가격비교(몰 이름 없음)는 번호(c+catalog 번호)로, 번호가 없던 예전 기록은 상품명으로 같은 줄을 찾는다
+  const rankAt = (x: Item, i: number): number | null => (x.p && idx[i].byP.get(x.p)) || (x.m ? idx[i].byM.get(x.m) : idx[i].byT.get(x.t)) || null;
   const grid: Item[] = [...rows, ...gone];
   const look = sel && cur ? await mallLookup(sb, grid.map(x => x.m)) : new Map<string, { phone: string; email: string; src: string }>();
   const phoneOf = new Map<string, string>(); look.forEach((v, k) => { if (v.phone) phoneOf.set(k, v.phone); }); selDrops.forEach(d => { if (d.phone) phoneOf.set(d.mall, d.phone); });
