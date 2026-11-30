@@ -26,7 +26,7 @@ export async function testLeadRank(n: number): Promise<R> {
   const t0 = Date.now(); const r = await runBatch(sb, kws, p.id, day, cfg.conc, t0 + 50000); const sec = (Date.now() - t0) / 1000;
   revalidatePath('/lead-rank');
   const per = r.ok ? sec / r.ok : 0;
-  return { ok: r.ok > 0, msg: `${kws.length}개 중 성공 ${r.ok} · 실패 ${r.bad} · ${sec.toFixed(0)}초 (동시 ${cfg.conc}개, 조회 1건 평균 ${(r.avgMs / 1000).toFixed(1)}초)${r.ok ? ` → 이 속도면 1,000개에 약 ${Math.round(per * 1000 / 60)}분` : ''}${r.errs.length ? ` · 오류: ${r.errs[0]}` : ''}` };
+  return { ok: r.ok > 0, msg: `${kws.length}개 중 성공 ${r.ok} · 실패 ${r.bad} · 속도 제한으로 쉰 횟수 ${r.slow} · ${sec.toFixed(0)}초 (동시 ${cfg.conc}개, 조회 1건 평균 ${(r.avgMs / 1000).toFixed(1)}초)${r.ok ? ` → 이 속도면 1,000개에 약 ${Math.round(per * 1000 / 60)}분` : ''}${r.errs.length ? ` · 오류: ${r.errs[0]}` : ''}` };
 }
 /** 키워드 추가 (줄바꿈·콤마 구분). 이미 있으면 다시 켠다 */
 export async function addLeadKw(text: string): Promise<R> {

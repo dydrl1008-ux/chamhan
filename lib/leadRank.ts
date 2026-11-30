@@ -55,20 +55,24 @@ async function saveDrops(sb: Sb, kw: string, day: string, now: Item[]): Promise<
 
 /** 키워드 묶음을 conc 개씩 동시에 조회. deadline 넘으면 새로 시작하지 않는다 */
 export async function runBatch(sb: Sb, kws: string[], userId: string, day: string, conc: number, deadline: number) {
-  let i = 0, ok = 0, bad = 0, sumMs = 0; const errs: string[] = [];
+  let i = 0, ok = 0, bad = 0, sumMs = 0, slow = 0, holdUntil = 0; const errs: string[] = []; const retry: Record<string, number> = {}; const again: string[] = [];
+  const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
   const worker = async () => {
-    while (i < kws.length && Date.now() < deadline) {
-      const kw = kws[i++];
+    while ((i < kws.length || again.length) && Date.now() < deadline) {
+      if (Date.now() < holdUntil) { await sleep(holdUntil - Date.now()); continue; }   // 지수 프로그램이 '너무 빠른 조회'라고 하면 모든 줄이 같이 쉰다
+      const kw = again.shift() ?? kws[i++]; if (!kw) break;
       try { const r = await fetchOne(sb, kw, userId, day); ok++; sumMs += r.ms; }
       catch (e: any) {
-        bad++; const msg = String(e?.message ?? e).slice(0, 160); errs.push(msg);
+        const msg = String(e?.message ?? e).slice(0, 160);
+        if (/빠른|too many|429|rate/i.test(msg) && (retry[kw] = (retry[kw] ?? 0) + 1) <= 3) { slow++; holdUntil = Date.now() + 4000; again.push(kw); continue; }   // 속도 제한은 실패로 세지 않고 4초 쉬었다 다시 (키워드당 3번까지)
+        bad++; errs.push(msg);
         const { data: cur } = await sb.from('lead_kw').select('fail,try_day').eq('keyword', kw).maybeSingle();
         await sb.from('lead_kw').update({ try_day: day, fail: (cur?.try_day === day ? cur.fail : 0) + 1, last_err: msg }).eq('keyword', kw);
       }
     }
   };
   await Promise.all(Array.from({ length: conc }, worker));
-  return { ok, bad, avgMs: ok ? Math.round(sumMs / ok) : 0, errs: [...new Set(errs)].slice(0, 3) };
+  return { ok, bad, slow, avgMs: ok ? Math.round(sumMs / ok) : 0, errs: [...new Set(errs)].slice(0, 3) };
 }
 
 /** 오늘 아직 조회 안 된 키워드 — 우선순위 높은 순, 오늘 3번 실패한 건 제외 */
@@ -89,7 +93,9 @@ export async function leadRankTick(budgetMs: number): Promise<string> {
     if (cfg.conc > 1) { await setCfg(sb, 'leadrank_conc', String(cfg.conc - 1)); await setCfg(sb, 'leadrank_note', `${hm} 실패가 많아 동시 조회 ${cfg.conc}→${cfg.conc - 1}: ${r.errs[0] ?? ''}`); }
     else { await setCfg(sb, 'leadrank_on', '0'); await setCfg(sb, 'leadrank_note', `${hm} 계속 실패해서 멈춤: ${r.errs[0] ?? ''}`); }
   }
-  return `ok ${r.ok} bad ${r.bad} avg ${r.avgMs}ms x${cfg.conc}`;
+  // 속도 제한에 자주 걸리면 동시 조회 수를 하나 줄인다
+  if (r.slow >= 5 && r.slow > r.ok / 4 && cfg.conc > 1) { await setCfg(sb, 'leadrank_conc', String(cfg.conc - 1)); await setCfg(sb, 'leadrank_note', `${hm} 속도 제한에 자주 걸려 동시 조회 ${cfg.conc}→${cfg.conc - 1}`); }
+  return `ok ${r.ok} bad ${r.bad} slow ${r.slow} avg ${r.avgMs}ms x${cfg.conc}`;
 }
 async function cleanup(sb: Sb, day: string) {
   const cut = new Date(new Date(day + 'T00:00:00Z').getTime() - KEEP_DAYS * 86400e3).toISOString().slice(0, 10);
