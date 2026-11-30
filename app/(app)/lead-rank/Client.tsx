@@ -20,7 +20,7 @@ export default function Client({ on, conc, note }: { on: boolean; conc: number; 
       const head = (aoa[0] as any[]).map(x => String(x).replace(/\s/g, '')); const find = (re: RegExp) => head.findIndex(h => re.test(h));
       const im = find(/^(스토어명|몰명|몰$|스토어$|업체명|업체$|mall|store$)/i) >= 0 ? find(/^(스토어명|몰명|몰$|스토어$|업체명|업체$|mall|store$)/i) : find(/^(상호|판매자명)/), ip = find(/(전화|연락처|휴대폰|핸드폰|phone|tel)/i), ie = find(/(이메일|메일|email|e-mail)/i);
       if (im < 0 || (ip < 0 && ie < 0)) { notify(`열을 못 찾았습니다 — 첫 줄에 「스토어명」(또는 「몰」)과 「전화번호」(또는 「이메일」) 열 이름이 있어야 합니다. 지금 첫 줄: ${head.slice(0, 8).join(', ')}`, 'bad', 10000); return; }
-      const ic = find(/^(판매자명|상호)/), ir = find(/대표자/), ia = find(/(소재지|주소)/), ib = find(/사업자(등록)?번호/), in_ = find(/통판|통신판매/), iu = find(/(스토어링크|스토어주소|storeurl|링크$|url$)/i);
+      const ic = find(/^(판매자명|상호)/), ir = find(/대표/), ia = find(/(소재지|주소)/), ib = find(/사업자(등록)?번호/), in_ = find(/통판|통신판매/), iu = find(/(스토어링크|스토어주소|storeurl|링크$|url$)/i);
       const g = (r: any[], i: number) => i >= 0 ? String(r[i] ?? '') : '';
       const all = (aoa.slice(1) as any[][]).map(r => ({ mall: g(r, im), phone: g(r, ip), email: g(r, ie), company: g(r, ic), rep: g(r, ir), addr: g(r, ia), biz_no: g(r, ib), mail_no: g(r, in_), store_url: g(r, iu) })).filter(r => r.mall.trim());
       // 큰 파일은 1,000줄씩 나눠 올린다 (한 번에 보내면 요청이 너무 커짐)
