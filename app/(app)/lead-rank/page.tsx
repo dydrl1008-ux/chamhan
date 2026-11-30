@@ -88,7 +88,7 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
                 return <tr key={gi + x.p} style={big ? { background: '#FFF5F4' } : undefined}>
                   <td style={{ position: 'sticky', left: 0, background: big ? '#FFF5F4' : '#fff', zIndex: 1, maxWidth: 380 }}>
                     <div style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.u ? <a href={x.u} target="_blank" rel="noreferrer">{x.t || '상품 열기'}</a> : x.t}</div>
-                    <div className="cell-sub">{x.m || '가격비교'}{x.m ? phoneOf.get(x.m) ? <span className="num" style={{ marginLeft: 8, fontWeight: 700, color: '#101828' }}>{phoneOf.get(x.m)}</span> : <span style={{ marginLeft: 8, color: R, fontWeight: 600 }}>전화 없음</span> : null}</div>
+                    <div className="cell-sub">{x.m || '가격비교'}{x.m ? phoneOf.get(x.m) ? <span className="num" style={{ marginLeft: 8, fontWeight: 700, color: '#101828' }}>{phoneOf.get(x.m)}</span> : <span style={{ marginLeft: 8, color: R, fontWeight: 600 }}>전화 없음</span> : null}{x.m ? <a href={`/shop-diag?kw=${encodeURIComponent(sel)}&mall=${encodeURIComponent(x.m)}`} target="_blank" style={{ marginLeft: 10 }}>진단 멘트</a> : null}</div>
                   </td>
                   {rs.map((r, i) => { const older = rs[i + 1]; const dd = r != null && older != null ? older - r : null; const outNow = r == null && i < snaps.length && (i === 0 ? out : false);
                     return <td key={i} className="num" style={{ fontWeight: 800, color: tone(r), whiteSpace: 'nowrap' }}>{r ?? (outNow ? '밖' : '–')}{dd != null && dd !== 0 && <span style={{ color: dd > 0 ? G : R, fontSize: 11.5, marginLeft: 1 }}>{dd > 0 ? '↑' : '↓'}</span>}</td>; })}

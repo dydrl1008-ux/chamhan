@@ -4,12 +4,15 @@ import { useRouter } from 'next/navigation';
 import { notify } from '@/components/Toast';
 import { Section } from '@/components/ui';
 import * as XLSX from 'xlsx';
-import { setLeadRankOn, setLeadRankConc, testLeadRank, addLeadKw, uploadLeadContacts, recalcCoverage } from './actions';
+import { setLeadRankOn, setLeadRankConc, testLeadRank, addLeadKw, uploadLeadContacts, recalcCoverage, leadKwPool, addLeadKwFromPool } from './actions';
 
 /** 켜기·끄기 · 동시 조회 수 · 시험 조회 · 키워드 추가 */
 export default function Client({ on, conc, note }: { on: boolean; conc: number; note: string }) {
   const r = useRouter(); const [busy, start] = useTransition();
   const [c, setC] = useState(conc); const [n, setN] = useState(10); const [kw, setKw] = useState(''); const [res, setRes] = useState('');
+  const [pool, setPool] = useState<{ total: number; top: { keyword: string; vol: number }[]; active: number } | null>(null); const [pn, setPn] = useState(100); const [pv, setPv] = useState(1000);
+  const loadPool = () => start(async () => { const x = await leadKwPool(); if (!x.ok) { notify(x.msg, 'bad', 8000); return; } setPool(x); });
+  const pickN = pool ? pool.top.filter(x => x.vol >= pv).slice(0, pn).length : 0;
   const run = (f: () => Promise<{ ok: boolean; msg: string }>, keep = false) => start(async () => { const x = await f(); notify(x.msg, x.ok ? 'ok' : 'bad', 8000); if (keep) setRes(x.msg); r.refresh(); });
   // 엑셀 첫 시트를 읽어 몰·전화·이메일 열을 이름으로 찾는다 (열 순서는 상관없음)
   const onFile = async (f?: File | null) => { if (!f) return;
@@ -48,6 +51,20 @@ export default function Client({ on, conc, note }: { on: boolean; conc: number; 
         <label style={{ fontWeight: 700 }}>키워드 추가 <span className="help" style={{ fontWeight: 400 }}>줄바꿈이나 콤마로 구분 · 이미 있는 키워드는 건너뜀</span></label>
         <textarea rows={4} value={kw} onChange={e => setKw(e.target.value)} placeholder={'가습기\n전기장판'} />
         <div><button type="button" className="btn ghost" disabled={busy || !kw.trim()} onClick={() => run(async () => { const x = await addLeadKw(kw); if (x.ok) setKw(''); return x; })}>추가</button></div>
+      </div>
+      <div style={{ display: 'grid', gap: 8 }}>
+        <label style={{ fontWeight: 700 }}>발굴 후보에서 가져오기 <span className="help" style={{ fontWeight: 400 }}>「키워드 발굴」이 쌓아 둔 후보 중 아직 수집 키워드에 없는 것 · 검색량 큰 순</span></label>
+        <div><button type="button" className="btn ghost" disabled={busy} onClick={loadPool}>{pool ? '후보 다시 불러오기' : '후보 불러오기'}</button></div>
+        {pool && <>
+          <div>수집에 없는 후보 <b>{pool.total.toLocaleString()}</b>개 · 지금 수집 키워드 <b>{pool.active.toLocaleString()}</b>개</div>
+          {pool.total > 0 && <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            <label style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>월 검색량 <input type="number" min={0} value={pv} onChange={e => setPv(Number(e.target.value))} style={{ width: 100 }} /> 이상</label>
+            <label style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>상위 <input type="number" min={1} max={3000} value={pn} onChange={e => setPn(Number(e.target.value))} style={{ width: 80 }} />개</label>
+            <button type="button" className="btn" disabled={busy} onClick={() => { if (!window.confirm(`발굴 후보를 검색량 큰 순으로 최대 ${pn}개 수집 키워드에 넣습니다. 넣은 만큼 매일 조회가 늘어납니다 (지금 ${pool.active.toLocaleString()}개). 넣을까요?`)) return; start(async () => { const x = await addLeadKwFromPool(pn, pv); notify(x.msg, x.ok ? 'ok' : 'bad', 8000); setRes(x.msg); const y = await leadKwPool(); if (y.ok) setPool(y); r.refresh(); }); }}>수집 키워드에 넣기</button>
+          </div>}
+          {pool.top.length > 0 && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', maxHeight: 180, overflow: 'auto' }}>{pool.top.filter(x => x.vol >= pv).slice(0, Math.min(pn, 200)).map(x => <span key={x.keyword} className="chip">{x.keyword} <span className="cell-sub num">{x.vol.toLocaleString()}</span></span>)}</div>}
+          {pool.top.length > 0 && <span className="help">위는 넣게 될 키워드 미리보기입니다 (최대 200개까지 표시{pickN < pn && pn <= 200 ? ` · 기준에 맞는 후보 ${pickN}개` : ''})</span>}
+        </>}
       </div>
     </div>
   </Section>;

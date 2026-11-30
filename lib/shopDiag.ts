@@ -92,3 +92,19 @@ export function talkText(a: { honor?: string; main: KwRow | undefined; self: Ite
   if (main.same.length >= 2) L.push('', `같은 키워드에 귀사 상품이 ${main.same.length + (main.mine ? 1 : 0)}개 올라와 있어 유입이 나뉘는 점도 함께 보시면 좋습니다.`);
   return L.join('\n');
 }
+
+// ── 키워드로 보기 — 상품 주소 없이, 그 키워드 100위 안 업체마다 같은 규칙으로 문구를 만든다 (가격비교는 업체가 특정되지 않아 제외) ──
+export type KwTalk = { rank: number; mall: string; title: string; link: string; gaps: string[]; count: number; talk: string };
+export async function kwTalks(keywordIn: string, userId: string, honor?: string): Promise<{ keyword: string; fetched_at: string; cached: boolean; total: number; base: Base | null; rows: KwTalk[] }> {
+  const keyword = String(keywordIn ?? '').trim().replace(/\s+/g, ' '); if (!keyword) throw new Error('키워드를 넣어 주세요');
+  const r = await search(keyword, userId); const ps = r.products.filter(p => p.rank > 0).sort((a, b) => a.rank - b.rank); const b = baseline(ps);
+  const seen = new Set<string>(); const rows: KwTalk[] = [];
+  for (const p of ps) {
+    if (isCatalog(p) || !p.mallName || seen.has(p.mallName)) continue; seen.add(p.mallName);   // 업체별 가장 높은 순위 상품 한 건
+    const me = item(p); const same = ps.filter(x => x.mallName === p.mallName && x !== p).map(x => ({ rank: x.rank, title: x.productTitle }));
+    const main: KwRow = { keyword, total: ps.length, rank: p.rank, mine: me, base: b, first: ps[0] ? item(ps[0]) : null, same, fetched_at: r.fetched_at };
+    const gaps: string[] = []; if (b) { if (me.click < b.click) gaps.push('클릭'); if (me.sale < b.sale) gaps.push('판매'); if (me.review < b.review) gaps.push('리뷰'); if (me.keep < b.keep) gaps.push('찜'); if (b.price > 0 && me.price > b.price * 1.15) gaps.push('가격'); }
+    rows.push({ rank: p.rank, mall: p.mallName, title: p.productTitle, link: (p.link || '').split('?')[0], gaps, count: same.length + 1, talk: talkText({ honor, main, self: me, title: p.productTitle }) });
+  }
+  return { keyword, fetched_at: r.fetched_at, cached: r.cached, total: ps.length, base: b, rows };
+}

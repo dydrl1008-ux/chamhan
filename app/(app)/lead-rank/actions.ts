@@ -62,3 +62,28 @@ export async function recalcCoverage(): Promise<R> {
   const r = await refreshCoverage(admin(), kstNow().day); revalidatePath('/lead-rank');
   return r.ok ? { ok: true, msg: `키워드 ${r.keywords.toLocaleString()}개 · 몰 ${r.malls.toLocaleString()}곳 중 전화 있음 ${r.phone.toLocaleString()}곳 (${r.malls ? Math.round(r.phone / r.malls * 100) : 0}%)` } : { ok: false, msg: r.msg };
 }
+
+// ── 키워드 발굴 후보(mail_kw_pool) → 수집 키워드 ──
+const kn = (s: string) => s.replace(/\s+/g, '').toLowerCase();
+async function poolLeft(sb: ReturnType<typeof admin>): Promise<{ keyword: string; vol: number }[]> {
+  const have = new Set<string>(); for (let i = 0; i < 30; i++) { const { data } = await sb.from('lead_kw').select('keyword').order('keyword').range(i * 1000, i * 1000 + 999); (data ?? []).forEach((x: any) => have.add(kn(x.keyword))); if ((data ?? []).length < 1000) break; }
+  const out: { keyword: string; vol: number }[] = []; for (let i = 0; i < 30; i++) { const { data, error } = await sb.from('mail_kw_pool').select('keyword,vol').order('vol', { ascending: false }).order('keyword').range(i * 1000, i * 1000 + 999); if (error) throw new Error(error.message);
+    (data ?? []).forEach((x: any) => { const k = String(x.keyword ?? '').trim(); if (k && k.length <= 40 && !have.has(kn(k))) { have.add(kn(k)); out.push({ keyword: k, vol: Number(x.vol) || 0 }); } }); if ((data ?? []).length < 1000) break; }
+  return out;
+}
+/** 발굴 후보 중 아직 수집 키워드에 없는 것 — 검색량 큰 순 */
+export async function leadKwPool(): Promise<{ ok: boolean; msg: string; total: number; top: { keyword: string; vol: number }[]; active: number }> {
+  const p = await lead(); if (!p) return { ok: false, msg: '총괄·대표만 볼 수 있습니다', total: 0, top: [], active: 0 };
+  try { const sb = admin(); const all = await poolLeft(sb); const { count } = await sb.from('lead_kw').select('keyword', { count: 'exact', head: true }).eq('active', true);
+    return { ok: true, msg: '', total: all.length, top: all.slice(0, 200), active: count ?? 0 }; }
+  catch (e: any) { return { ok: false, msg: String(e?.message ?? e).slice(0, 160), total: 0, top: [], active: 0 }; }
+}
+/** 발굴 후보에서 검색량 큰 순으로 n개(최소 검색량 이상)를 수집 키워드에 넣는다 */
+export async function addLeadKwFromPool(n: number, minVol: number): Promise<R> {
+  const p = await lead(); if (!p) return { ok: false, msg: '총괄·대표만 할 수 있습니다' };
+  const cnt = Math.min(3000, Math.max(1, Math.round(Number(n) || 0))); const mv = Math.max(0, Math.round(Number(minVol) || 0));
+  try { const sb = admin(); const pick = (await poolLeft(sb)).filter(x => x.vol >= mv).slice(0, cnt); if (!pick.length) return { ok: false, msg: '넣을 후보가 없습니다' };
+    for (let i = 0; i < pick.length; i += 500) { const { error } = await sb.from('lead_kw').upsert(pick.slice(i, i + 500).map(x => ({ keyword: x.keyword, active: true })), { onConflict: 'keyword', ignoreDuplicates: true }); if (error) return { ok: false, msg: error.message }; }
+    revalidatePath('/lead-rank'); return { ok: true, msg: `발굴 후보 ${pick.length}개를 수집 키워드에 넣었습니다 (검색량 ${pick[pick.length - 1].vol.toLocaleString()} ~ ${pick[0].vol.toLocaleString()}) — 매일 조회 ${pick.length}건 늘어납니다` }; }
+  catch (e: any) { return { ok: false, msg: String(e?.message ?? e).slice(0, 160) }; }
+}

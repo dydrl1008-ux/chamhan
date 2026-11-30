@@ -1,7 +1,7 @@
 'use server';
 import { getProfile } from '@/lib/auth/session';
 import { supabaseAdmin } from '@/lib/supabase/admin';
-import { runDiag, type Diag } from '@/lib/shopDiag';
+import { runDiag, kwTalks, type Diag } from '@/lib/shopDiag';
 type R<T = {}> = ({ ok: true; msg: string } & T) | { ok: false; msg: string };
 export type Prices = { shop: number; place: number };
 const DEF: Prices = { shop: 35000, place: 40000 };
@@ -19,4 +19,11 @@ export async function sdSavePrices(p: Prices): Promise<R> {
   const v = { shop: Math.max(0, Math.round(Number(p.shop) || 0)), place: Math.max(0, Math.round(Number(p.place) || 0)) }; if (!v.shop || !v.place) return { ok: false, msg: '단가를 숫자로 적어 주세요' };
   const { error } = await supabaseAdmin().from('app_settings').upsert({ key: KEY, value: JSON.stringify(v), updated_at: new Date().toISOString() });
   return error ? { ok: false, msg: error.message } : { ok: true, msg: '단가 저장됨' };
+}
+
+/** 키워드로 보기 — 그 키워드 100위 안 업체별 문구. 24시간 안에 조회된 키워드(콜 리스트 순위 수집 포함)는 저장된 결과를 쓴다 */
+export async function sdKw(v: { keyword: string; honor: string }): Promise<R<{ res: Awaited<ReturnType<typeof kwTalks>> }>> {
+  const me = await getProfile(); if (!me || !me.is_active) return { ok: false, msg: '로그인 필요' };
+  try { const res = await kwTalks(v.keyword, me.id, v.honor); return { ok: true, msg: `업체 ${res.rows.length}곳${res.cached ? ' · 저장된 결과 사용' : ' · 새 조회 1회'}`, res }; }
+  catch (e: any) { return { ok: false, msg: String(e?.message ?? e).slice(0, 200) }; }
 }
