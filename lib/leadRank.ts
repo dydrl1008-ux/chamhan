@@ -137,3 +137,13 @@ export async function mallLookup(sb: Sb, malls: string[]): Promise<Map<string, {
   const { data, error } = await sb.rpc('lead_mall_lookup', { p_malls: list }); if (error) { out.err = error.message.slice(0, 120); return out; }   // 실패를 '전화 없음'으로 보이게 두지 않는다
   (data ?? []).forEach((x: any) => out.set(x.mall, { phone: x.phone ?? '', email: x.email ?? '', src: x.src ?? '' })); return out;
 }
+
+export const CLAIM_DAYS = 7;   // 가져간 뒤 이 기간 안에 결제(계약)로 안 바뀌면 다시 풀린다
+export type Claim = { user_id: string; user_name: string; until: string; paid: boolean };
+/** 몰 이름 목록 → 지금 누가 들고 있는지 (0114 lead_claims_for — 함수가 없으면 빈 값) */
+export async function claimsFor(sb: Sb, malls: string[]): Promise<Map<string, Claim>> {
+  const out = new Map<string, Claim>(); const list = [...new Set(malls.filter(Boolean))]; if (!list.length) return out;
+  for (let i = 0; i < list.length; i += 2000) { const { data, error } = await sb.rpc('lead_claims_for', { p_malls: list.slice(i, i + 2000) }); if (error) return out;
+    (data ?? []).forEach((x: any) => out.set(x.mall, { user_id: x.user_id, user_name: x.user_name ?? '', until: x.until, paid: !!x.paid })); }
+  return out;
+}

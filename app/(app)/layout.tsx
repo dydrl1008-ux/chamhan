@@ -93,7 +93,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <NavLink href="/product-name">상품명 만들기</NavLink>
           {lead && <NavLink href="/pv3">맞춤 제안서 · 광고 설계</NavLink>}
           <NavLink href="/slots-open">슬롯 오픈</NavLink>
-          {lead && <NavLink href="/lead-rank">콜 리스트 순위 수집</NavLink>}
+          <NavLink href="/lead-rank">콜 리스트 순위 수집</NavLink>
         </NavGroup>
 
         {unreadIssues > 0 && <NavLink href="/issues">금일 이슈 미확인{issueBadge}</NavLink>}

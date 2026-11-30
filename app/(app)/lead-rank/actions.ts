@@ -2,7 +2,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { revalidatePath } from 'next/cache';
 import { getProfile } from '@/lib/auth/session';
-import { leadRankCfg, setCfg, runBatch, todo, kstNow, refreshCoverage } from '@/lib/leadRank';
+import { leadRankCfg, setCfg, runBatch, todo, kstNow, refreshCoverage, CLAIM_DAYS } from '@/lib/leadRank';
 const admin = () => createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
 type R = { ok: boolean; msg: string };
 async function lead() { const p = await getProfile(); return p && (p.role === 'admin' || p.role === 'head') ? p : null; }
@@ -86,4 +86,14 @@ export async function addLeadKwFromPool(n: number, minVol: number): Promise<R> {
     for (let i = 0; i < pick.length; i += 500) { const { error } = await sb.from('lead_kw').upsert(pick.slice(i, i + 500).map(x => ({ keyword: x.keyword, active: true })), { onConflict: 'keyword', ignoreDuplicates: true }); if (error) return { ok: false, msg: error.message }; }
     revalidatePath('/lead-rank'); return { ok: true, msg: `발굴 후보 ${pick.length}개를 수집 키워드에 넣었습니다 (검색량 ${pick[pick.length - 1].vol.toLocaleString()} ~ ${pick[0].vol.toLocaleString()}) — 매일 조회 ${pick.length}건 늘어납니다` }; }
   catch (e: any) { return { ok: false, msg: String(e?.message ?? e).slice(0, 160) }; }
+}
+
+/** 내 DB로 가져가기 (전 직원) — 가져간 업체는 다른 직원 화면에서 빠지고, 7일 안에 결제로 안 바뀌면 다시 풀린다 */
+export async function claimLead(v: { keyword: string; mall: string; phone: string; url: string; note: string }): Promise<R> {
+  const p = await getProfile(); if (!p || !p.is_active) return { ok: false, msg: '로그인 필요' };
+  const t = (s: unknown, n: number) => String(s ?? '').trim().slice(0, n); const mall = t(v.mall, 120); if (!mall) return { ok: false, msg: '몰 이름이 없습니다' };
+  const { data, error } = await admin().rpc('lead_claim', { p_user: p.id, p_mall: mall, p_keyword: t(v.keyword, 40), p_phone: String(v.phone ?? '').replace(/[^\d-]/g, '').slice(0, 20), p_url: /^https?:\/\//.test(String(v.url ?? '')) ? t(v.url, 300) : '', p_note: t(v.note, 300), p_days: CLAIM_DAYS });
+  if (error) return { ok: false, msg: /lead_claim/.test(error.message) ? 'SQL 0114 를 먼저 실행해야 합니다 (총괄에게 알려 주세요)' : error.message };
+  const j = (data ?? {}) as any; if (!j.ok) return { ok: false, msg: j.msg || '가져가지 못했습니다' };
+  revalidatePath('/lead-rank'); return { ok: true, msg: `「${mall}」 내 DB에 담았습니다 — ${CLAIM_DAYS}일 동안 다른 직원에게 안 보입니다` };
 }

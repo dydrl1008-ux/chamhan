@@ -2,8 +2,9 @@ import { redirect } from 'next/navigation';
 import { createClient } from '@supabase/supabase-js';
 import { getProfile } from '@/lib/auth/session';
 import { PageHeader, Section, Empty } from '@/components/ui';
-import { leadRankCfg, kstNow, dropsWithContacts, mallLookup, LOW_COV, LOW_MIN_MALLS, LEAD_ST, START_HM, END_HM, MAX_FAIL, PAGE1, MIN_DROP, type Item } from '@/lib/leadRank';
+import { leadRankCfg, kstNow, dropsWithContacts, mallLookup, claimsFor, CLAIM_DAYS, LOW_COV, LOW_MIN_MALLS, LEAD_ST, START_HM, END_HM, MAX_FAIL, PAGE1, MIN_DROP, type Item } from '@/lib/leadRank';
 import Client from './Client';
+import ClaimBtn from './ClaimBtn';
 import KwList, { type Kw } from './KwList';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -13,7 +14,8 @@ const md = (d?: string | null) => d ? String(d).slice(5).replace('-', '/') : '';
 /** 콜 리스트용 순위 수집 (1단계) — 총괄·대표만. 왼쪽 키워드, 오른쪽 그 키워드의 오늘 순위표(전날 대비). 아직 콜 리스트·배분에는 연결돼 있지 않다 */
 export default async function Page({ searchParams }: { searchParams: { kw?: string } }) {
   const p = await getProfile(); if (!p) redirect('/login');
-  if (!(p.role === 'admin' || p.role === 'head')) return <div style={{ display: 'grid', gap: 14 }}><PageHeader title="콜 리스트 순위 수집" /><div className="card"><Empty>총괄·대표만 볼 수 있습니다.</Empty></div></div>;
+  if (!p.is_active) redirect('/');
+  const boss = p.role === 'admin' || p.role === 'head';   // 설정·엑셀·연락처 올리기는 총괄·대표만. 순위표 보기와 「내 DB로 가져가기」는 전 직원
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
   const { day } = kstNow(); const cfg = await leadRankCfg(sb);
   // 키워드 전부 (1,000줄씩) + 오늘 하락 건수
@@ -45,6 +47,12 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
   const rankAt = (x: Item, i: number): number | null => (x.p && idx[i].byP.get(x.p)) || (x.m ? idx[i].byM.get(x.m) : idx[i].byT.get(x.t)) || null;
   const grid: Item[] = [...rows, ...gone];
   const look = sel && cur ? await mallLookup(sb, grid.map(x => x.m)) : new Map<string, { phone: string; email: string; src: string }>();
+  // 누가 들고 있는지 — 다른 직원이 가져간 업체는 숨긴다 (총괄·대표는 전부 보고, 본인 것은 표시만)
+  const claims = await claimsFor(sb, sel ? grid.map(x => x.m) : dropAll.map(d => d.mall));
+  const hidden = (m: string) => { const c = claims.get(m); return !!c && !boss && c.user_id !== p.id; };
+  const daysLeft = (u: string) => Math.max(0, Math.ceil((new Date(u).getTime() - Date.now()) / 86400e3));
+  const claimTag = (m: string) => { const c = claims.get(m); if (!c) return null; const mine = c.user_id === p.id;
+    return <span className="pill" style={{ marginLeft: 10, background: '#E0EAFF', color: '#3538CD' }}>{mine ? '내 DB' : `${c.user_name || '직원'} 가져감`}{c.paid ? ' · 결제' : ` · ${daysLeft(c.until)}일 남음`}</span>; };
   const lookErr = (look as any).err as string | undefined;
   // 지수(클릭·판매) — 기록에 없으면(11/30 변경 전 조회분) 같은 날 지수 프로그램 저장 결과에서 순위로 채운다
   const sc = new Map<number, { c: number; s: number }>(); (cur?.items as Item[] ?? []).forEach(x => { if (x.c != null) sc.set(x.r, { c: x.c, s: x.s ?? 0 }); });
@@ -61,7 +69,7 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
   return <div style={{ display: 'grid', gap: 18 }}>
     <PageHeader title="콜 리스트 순위 수집" badge={<span className="pill">1단계 · 시험</span>}
       desc={`키워드별 상위 100위를 하루 한 번 조회해 전날과 비교합니다 · ${START_HM}~${END_HM} 사이 5분마다 이어서 조회 · 아직 콜 리스트·배분에는 반영되지 않습니다`}
-      help={<>조회 1건마다 비용이 발생합니다. 하락 기준: {PAGE1}위 안에 있던 몰이 {MIN_DROP}위 이상 밀렸거나 100위 밖으로 나간 경우. 몰 이름이 없는 가격비교 상품은 기록만 하고 하락 대상에는 넣지 않습니다. 「너무 빠른 조회」가 나오면 잠깐 쉬었다가 그 키워드를 뒤에서 다시 조회합니다.</>} />
+      help={<>「내 DB로 가져가기」를 누르면 내 DB에 담기고 {CLAIM_DAYS}일 동안 다른 직원 화면에서 빠집니다. 그 안에 결제로 바꾸지 않으면 다시 풀립니다. 조회 1건마다 비용이 발생합니다. 하락 기준: {PAGE1}위 안에 있던 몰이 {MIN_DROP}위 이상 밀렸거나 100위 밖으로 나간 경우. 몰 이름이 없는 가격비교 상품은 기록만 하고 하락 대상에는 넣지 않습니다. 「너무 빠른 조회」가 나오면 잠깐 쉬었다가 그 키워드를 뒤에서 다시 조회합니다.</>} />
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
       {card('오늘 조회', <>{done.toLocaleString()}<span style={{ fontSize: 14, color: M, fontWeight: 600 }}> / {total.toLocaleString()}</span></>, times.length ? `${hm(times[0])} ~ ${hm(times[times.length - 1])}` : '아직 없음', B)}
       {card('남음', left.toLocaleString(), avg && left ? `지금 속도로 약 ${Math.max(1, Math.round(left * avg / cfg.conc / 60 / 0.75))}분` : cfg.on ? '자동 수집 켜짐' : '자동 수집 꺼짐')}
@@ -78,9 +86,9 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
     <div style={{ display: 'grid', gridTemplateColumns: 'minmax(260px, 320px) minmax(0, 1fr)', gap: 16, alignItems: 'start' }}>
       <KwList rows={list} sel={sel} />
       <div style={{ display: 'grid', gap: 16, minWidth: 0 }}>
-        {!sel ? <Section title="오늘 하락 업체" sub={`${dropAll.length.toLocaleString()}곳 · 순위 높던 순 · 왼쪽에서 키워드를 고르면 그 키워드의 순위표가 나옵니다`} flush right={dropAll.length ? <span style={{ display: 'inline-flex', gap: 6 }}><a className="btn ghost xs" href={`/lead-rank/export?day=${day}`}>엑셀 받기 (전체)</a><a className="btn ghost xs" href={`/lead-rank/export?day=${day}&only=nophone`}>전화 없는 곳만</a><a className="btn xs" href={`/lead-rank/export?day=${day}&only=collector`}>수집기용 (CSV)</a></span> : undefined}>
+        {!sel ? <Section title="오늘 하락 업체" sub={`${dropAll.length.toLocaleString()}곳 · 순위 높던 순 · 왼쪽에서 키워드를 고르면 그 키워드의 순위표가 나옵니다`} flush right={boss && dropAll.length ? <span style={{ display: 'inline-flex', gap: 6 }}><a className="btn ghost xs" href={`/lead-rank/export?day=${day}`}>엑셀 받기 (전체)</a><a className="btn ghost xs" href={`/lead-rank/export?day=${day}&only=nophone`}>전화 없는 곳만</a><a className="btn xs" href={`/lead-rank/export?day=${day}&only=collector`}>수집기용 (CSV)</a></span> : undefined}>
           {dropAll.length ? <div className="tbl-wrap" style={{ maxHeight: 720, overflow: 'auto' }}><table><thead><tr><th>키워드</th><th>몰</th><th>상품</th><th className="num">이전</th><th className="num">오늘</th><th className="num">변동</th><th>연락처</th></tr></thead><tbody>
-            {[...dropAll].sort((a, b) => a.rank_prev - b.rank_prev).slice(0, 400).map((d: any) => <tr key={d.keyword + d.mall}><td><a href={`/lead-rank?kw=${encodeURIComponent(d.keyword)}`} style={{ fontWeight: 700 }}>{d.keyword}</a></td><td><b>{d.mall}</b></td><td className="cell-sub" style={{ maxWidth: 320 }}>{d.url ? <a href={d.url} target="_blank" rel="noreferrer">{d.title || '상품 열기'}</a> : d.title}</td><td className="num">{d.rank_prev}위</td><td className="num" style={{ fontWeight: 700 }}>{d.rank_now > 100 ? '100위 밖' : `${d.rank_now}위`}</td><td className="num" style={{ color: R, fontWeight: 800 }}>{d.rank_now > 100 ? '이탈' : `▼${d.rank_now - d.rank_prev}`}</td><td style={{ whiteSpace: 'nowrap' }}>{d.phone ? <span className="num" style={{ fontWeight: 700 }}>{d.phone}</span> : <span style={{ color: M }}>없음</span>}{d.email && <div className="cell-sub">{d.email}</div>}{(d.rep || d.company) && <div className="cell-sub">{[d.company, d.rep].filter(Boolean).join(' · ')}</div>}{(d.src || d.lead_status) && <div className="cell-sub">{[d.src, LEAD_ST[d.lead_status]].filter(Boolean).join(' · ')}</div>}</td></tr>)}
+            {[...dropAll].filter(d => !hidden(d.mall)).sort((a, b) => a.rank_prev - b.rank_prev).slice(0, 400).map((d: any) => <tr key={d.keyword + d.mall}><td><a href={`/lead-rank?kw=${encodeURIComponent(d.keyword)}`} style={{ fontWeight: 700 }}>{d.keyword}</a></td><td><b>{d.mall}</b></td><td className="cell-sub" style={{ maxWidth: 320 }}>{d.url ? <a href={d.url} target="_blank" rel="noreferrer">{d.title || '상품 열기'}</a> : d.title}</td><td className="num">{d.rank_prev}위</td><td className="num" style={{ fontWeight: 700 }}>{d.rank_now > 100 ? '100위 밖' : `${d.rank_now}위`}</td><td className="num" style={{ color: R, fontWeight: 800 }}>{d.rank_now > 100 ? '이탈' : `▼${d.rank_now - d.rank_prev}`}</td><td style={{ whiteSpace: 'nowrap' }}>{d.phone ? <span className="num" style={{ fontWeight: 700 }}>{d.phone}</span> : <span style={{ color: M }}>없음</span>}{d.email && <div className="cell-sub">{d.email}</div>}{(d.rep || d.company) && <div className="cell-sub">{[d.company, d.rep].filter(Boolean).join(' · ')}</div>}{(d.src || d.lead_status) && <div className="cell-sub">{[d.src, LEAD_ST[d.lead_status]].filter(Boolean).join(' · ')}</div>}<div style={{ marginTop: 4 }}>{claims.has(d.mall) ? claimTag(d.mall) : <ClaimBtn keyword={d.keyword} mall={d.mall} phone={d.phone || ''} url={d.url || ''} note={`'${d.keyword}' ${d.rank_prev}위 → ${d.rank_now > 100 ? '100위 밖' : d.rank_now + '위'} (${md(day)})`} />}</div></td></tr>)}
           </tbody></table></div> : <div style={{ padding: 24 }}><Empty>아직 없습니다. 같은 키워드를 이틀 이상 조회해야 비교할 수 있습니다.</Empty></div>}
         </Section> : <>
           <Section title={<>‘{sel}’ <a href="/lead-rank" style={{ fontSize: 12.5, fontWeight: 500, marginLeft: 8 }}>← 전체 하락 업체</a></>} sub={cur ? `${md(cur.day)} ${hm(cur.fetched_at)} 조회 · ${cur.n}개${prev ? ` · ${md(prev.day)} 기록과 비교` : ' · 비교할 전날 기록 없음'}` : '아직 조회한 기록이 없습니다'}>
@@ -96,10 +104,11 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
             {lookErr && <div style={{ padding: '10px 16px', color: R, fontWeight: 600 }}>연락처를 불러오지 못했습니다 — 아래 「전화 없음」은 실제로 없는 게 아닐 수 있습니다 ({lookErr})</div>}
             <div className="tbl-wrap" style={{ maxHeight: 780, overflow: 'auto' }}><table style={{ minWidth: 700 + snaps.length * 64 }}><thead><tr><th style={{ position: 'sticky', left: 0, background: '#F9FAFB', zIndex: 1, minWidth: 320 }}>상품 · 몰</th>{snaps.map(sn => <th key={sn.day} className="num" style={{ width: 64 }}>{md(sn.day)}</th>)}<th className="num">리뷰</th><th className="num">클릭 지수</th><th className="num">판매 지수</th></tr></thead><tbody>
               {grid.map((x, gi) => { const rs = snaps.map((_, i) => rankAt(x, i)); const out = gi >= rows.length; const d0 = rs[0] != null && rs[1] != null ? rs[1]! - rs[0]! : null; const big = !!x.m && ((out) || (d0 != null && d0 <= -MIN_DROP && rs[1]! <= PAGE1));
+                if (x.m && hidden(x.m)) return null;
                 return <tr key={gi + x.p} style={big ? { background: '#FFF5F4' } : undefined}>
                   <td style={{ position: 'sticky', left: 0, background: big ? '#FFF5F4' : '#fff', zIndex: 1, maxWidth: 380 }}>
                     <div style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.u ? <a href={x.u} target="_blank" rel="noreferrer">{x.t || '상품 열기'}</a> : x.t}</div>
-                    <div className="cell-sub">{x.m || '가격비교'}{x.m ? phoneOf.get(x.m) ? <span className="num" style={{ marginLeft: 8, fontWeight: 700, color: '#101828' }}>{phoneOf.get(x.m)}</span> : <span style={{ marginLeft: 8, color: R, fontWeight: 600 }}>전화 없음</span> : null}{x.m ? <a href={`/shop-diag?kw=${encodeURIComponent(sel)}&mall=${encodeURIComponent(x.m)}`} target="_blank" style={{ marginLeft: 10 }}>진단 멘트</a> : null}</div>
+                    <div className="cell-sub">{x.m || '가격비교'}{x.m ? phoneOf.get(x.m) ? <span className="num" style={{ marginLeft: 8, fontWeight: 700, color: '#101828' }}>{phoneOf.get(x.m)}</span> : <span style={{ marginLeft: 8, color: R, fontWeight: 600 }}>전화 없음</span> : null}{x.m ? <a href={`/shop-diag?kw=${encodeURIComponent(sel)}&mall=${encodeURIComponent(x.m)}`} target="_blank" style={{ marginLeft: 10 }}>진단 멘트</a> : null}{x.m ? claims.has(x.m) ? claimTag(x.m) : <ClaimBtn keyword={sel} mall={x.m} phone={phoneOf.get(x.m) ?? ''} url={x.u || ''} note={`'${sel}' ${out ? '100위 밖으로 이탈' : x.r + '위'} (${md(cur.day)})`} /> : null}</div>
                   </td>
                   {rs.map((r, i) => { const older = rs[i + 1]; const dd = r != null && older != null ? older - r : null; const outNow = r == null && i < snaps.length && (i === 0 ? out : false);
                     return <td key={i} className="num" style={{ fontWeight: 800, color: tone(r), whiteSpace: 'nowrap' }}>{r ?? (outNow ? '밖' : '–')}{dd != null && dd !== 0 && <span style={{ color: dd > 0 ? G : R, fontSize: 11.5, marginLeft: 1 }}>{dd > 0 ? '↑' : '↓'}</span>}</td>; })}
@@ -109,6 +118,6 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
         </>}
       </div>
     </div>
-    <Client on={cfg.on} conc={cfg.conc} note={cfg.note} />
+    {boss && <Client on={cfg.on} conc={cfg.conc} note={cfg.note} />}
   </div>;
 }
