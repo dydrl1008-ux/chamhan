@@ -1,5 +1,5 @@
 'use client';
-// 견적서 — 왼쪽 입력, 오른쪽 흰 시트(그대로 이미지로 나감). 부가세 '없음'이면 공급자가 리코프리로 바뀜
+// 견적서 — 왼쪽 입력, 오른쪽 흰 시트(그대로 이미지로 나감). 리코프리는 부가세 10% 별도 / 부가세 없음 둘 다 고를 수 있다
 import { useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { notify } from '@/components/Toast';
@@ -59,7 +59,7 @@ export default function QuoteClient({ rows, suppliers, canEditSupplier, me }: { 
           <label><span style={lab}>견적일자</span><input style={inp} type="date" value={d.date} onChange={e => set({ date: e.target.value })} /></label>
         </div>
         <div><span style={lab}>공급자 (부가세)</span>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>{(['main', 'adfree', 'novat'] as SupKey[]).map(k => <button key={k} className={sk === k ? 'btn xs' : 'btn ghost xs'} onClick={() => set({ sup: k, vat: SUP_VAT[k] })}>{sup[k].name} · {SUP_VAT[k] === 'none' ? '부가세 없음' : '10% 별도'}</button>)}</div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>{([['main', 'excl'], ['adfree', 'excl'], ['novat', 'excl'], ['novat', 'none']] as [SupKey, QData['vat']][]).map(([k, v]) => <button key={k + v} className={sk === k && (d.vat === 'none') === (v === 'none') ? 'btn xs' : 'btn ghost xs'} onClick={() => set({ sup: k, vat: v })}>{sup[k].name} · {v === 'none' ? '부가세 없음' : '10% 별도'}</button>)}</div>
           <div className="help" style={{ marginTop: 4 }}>{d.vat === 'none' ? `부가세 없는 견적 — 공급자·입금계좌가 ${S.name}로 나갑니다` : `공급자 ${S.name} · 단가는 부가세 별도 금액으로 입력`}{!S.account ? ' · 입금계좌가 비어 있습니다 (공급자 정보 설정에서 입력)' : ''}</div></div>
         <div><span style={lab}>품목</span>
           <div style={{ display: 'grid', gap: 8 }}>{d.items.map((it, i) => <div key={i} style={{ border: '1px solid var(--line, #d9dde6)', borderRadius: 10, padding: 10, display: 'grid', gap: 6 }}>

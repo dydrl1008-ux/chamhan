@@ -24,6 +24,6 @@ export function hangul(n: number): string {
   return out;
 }
 
-/** 공급자별 이름표와 부가세 — 참한기획·애드프리는 10% 별도, 리코프리는 부가세 없음 */
+/** 공급자별 기본 부가세 — 참한기획·애드프리는 10% 별도, 리코프리는 기본 '없음' (견적서 화면에서 리코프리 10% 별도도 고를 수 있음) */
 export const SUP_VAT: Record<SupKey, QData['vat']> = { main: 'excl', adfree: 'excl', novat: 'none' };
 export const supOf = (d: QData): SupKey => d.sup ?? (d.vat === 'none' ? 'novat' : 'main');
