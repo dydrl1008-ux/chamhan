@@ -16,7 +16,7 @@ export default function Client({ on, conc, note }: { on: boolean; conc: number; 
   const run = (f: () => Promise<{ ok: boolean; msg: string }>, keep = false) => start(async () => { const x = await f(); notify(x.msg, x.ok ? 'ok' : 'bad', 8000); if (keep) setRes(x.msg); r.refresh(); });
   // 엑셀 첫 시트를 읽어 몰·전화·이메일 열을 이름으로 찾는다 (열 순서는 상관없음)
   const onFile = async (f?: File | null) => { if (!f) return;
-    try { const wb = XLSX.read(await f.arrayBuffer()); const aoa = XLSX.utils.sheet_to_json<any[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' }); if (aoa.length < 2) { notify('내용이 없는 파일입니다', 'bad'); return; }
+    try { const wb = XLSX.read(await f.arrayBuffer(), { raw: true }); const aoa = XLSX.utils.sheet_to_json<any[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' }); if (aoa.length < 2) { notify('내용이 없는 파일입니다', 'bad'); return; }
       const head = (aoa[0] as any[]).map(x => String(x).replace(/\s/g, '')); const find = (re: RegExp) => head.findIndex(h => re.test(h));
       const im = find(/^(스토어명|몰명|몰$|스토어$|업체명|업체$|mall|store$)/i) >= 0 ? find(/^(스토어명|몰명|몰$|스토어$|업체명|업체$|mall|store$)/i) : find(/^(상호|판매자명)/), ip = find(/(전화|연락처|휴대폰|핸드폰|phone|tel)/i), ie = find(/(이메일|메일|email|e-mail)/i);
       if (im < 0 || (ip < 0 && ie < 0)) { notify(`열을 못 찾았습니다 — 첫 줄에 「스토어명」(또는 「몰」)과 「전화번호」(또는 「이메일」) 열 이름이 있어야 합니다. 지금 첫 줄: ${head.slice(0, 8).join(', ')}`, 'bad', 10000); return; }
