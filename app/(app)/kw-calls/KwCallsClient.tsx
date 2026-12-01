@@ -21,11 +21,18 @@ export default function KwCallsClient({ me, keywords, err, reqs0, reqErr, initia
   useEffect(() => { if (initialKw) load(initialKw); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
   const load = async (k: string) => { setKw(k); setBusy(true); const r = await kwContacts(k); setBusy(false); if (!r.ok) return notify(r.msg, 'bad'); setRows(r.rows); setMemo({}); };
   const is010 = (p: string) => /^01[016789]/.test(p.replace(/\D/g, ''));
-  const view = rows.filter(r => (!only010 || is010(r.phone)) && (!onlyOpen || !r.result));
-  const save = async (r: Contact, result: string) => {
+  // 같은 전화번호는 한 줄로 묶는다 (한 업체가 스토어를 여러 개 가진 경우) — 대표 줄 = 내가 담당 > 결과 있는 것 > 내 요청 > 첫 줄
+  type Row = Contact & { dups: Contact[] };
+  const grouped: Row[] = (() => { const by = new Map<string, Contact[]>(); const order: string[] = []; const solo: { i: number; r: Row }[] = []; const first = new Map<string, number>();
+    rows.forEach((r, i) => { const d = (r.phone || '').replace(/\D/g, ''); if (d.length < 8) { solo.push({ i, r: { ...r, dups: [] } }); return; } const g = by.get(d); if (g) g.push(r); else { by.set(d, [r]); order.push(d); first.set(d, i); } });
+    const out = [...solo]; for (const d of order) { const g = by.get(d)!; const pri = g.find(x => x.claimed_by === me.id) ?? g.find(x => x.result) ?? g.find(x => x.reserved_by === me.id) ?? g[0]; out.push({ i: first.get(d)!, r: { ...pri, dups: g.filter(x => x !== pri) } }); }
+    return out.sort((a, b) => a.i - b.i).map(x => x.r); })();
+  const view = grouped.filter(r => (!only010 || is010(r.phone)) && (!onlyOpen || !r.result));
+  const save = async (r: Contact & { dups?: Contact[] }, result: string) => {
     const take = !!r.claimed_by && r.claimed_by !== me.id && !me.boss;   // 다른 직원이 부재·거절로 남긴 업체를 이어받는 경우 — 메모는 새로 적는 것만
     const m = memo[r.id] ?? (take ? '' : r.memo); const x = await kwSetResult(r.id, result, m); notify(x.msg, x.ok ? 'ok' : 'bad'); if (!x.ok) return;
-    setRows(rs => rs.map(y => y.id !== r.id ? y : take ? { ...y, result, memo: m, claimed_by: me.id, claimed_name: '나', prev: [{ who: y.claimed_name, result: y.result, memo: y.memo, at: y.result_at ?? new Date().toISOString() }, ...(y.prev ?? [])] }
+    const sibOk = new Set<number>(); for (const d of r.dups ?? []) { const y = await kwSetResult(d.id, result, m); if (y.ok) sibOk.add(d.id); }   // 같은 번호로 묶인 스토어에도 같은 결과를 남긴다 (남이 관리 중인 건은 건너뜀)
+    setRows(rs => rs.map(y => sibOk.has(y.id) ? { ...y, result, memo: m, claimed_by: !result && !m ? null : me.id, claimed_name: !result && !m ? '' : '나' } : y.id !== r.id ? y : take ? { ...y, result, memo: m, claimed_by: me.id, claimed_name: '나', prev: [{ who: y.claimed_name, result: y.result, memo: y.memo, at: y.result_at ?? new Date().toISOString() }, ...(y.prev ?? [])] }
       : { ...y, result, memo: m, claimed_by: !result && !m ? null : y.claimed_by ?? me.id, claimed_name: !result && !m ? '' : y.claimed_name || '나' }));
   };
   const bz = (b: string) => { const d = (b ?? '').replace(/\D/g, ''); return d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 5)}-${d.slice(5)}` : b; };   // 사업자등록번호 000-00-00000
@@ -43,8 +50,8 @@ export default function KwCallsClient({ me, keywords, err, reqs0, reqErr, initia
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>{reqs.open.map(r => <label key={r.id} className="chip" style={{ display: 'inline-flex', gap: 5, alignItems: 'center', cursor: 'pointer' }} title={md(r.created_at)}>
         <input type="checkbox" checked={sel.has(r.id)} onChange={e => setSel(s => { const n = new Set(s); if (e.target.checked) n.add(r.id); else n.delete(r.id); return n; })} style={{ width: 'auto' }} />{r.keyword} <span style={{ color: 'var(--muted)' }}>{r.by}</span></label>)}</div>
     </div>}
-  <div style={{ display: 'grid', gridTemplateColumns: 'minmax(220px, 280px) 1fr', gap: 16, alignItems: 'start' }}>
-    <div style={{ display: 'grid', gap: 16 }}>
+  <div style={{ display: 'grid', gridTemplateColumns: 'minmax(250px, 320px) minmax(0, 1fr)', gap: 16, alignItems: 'start' }}>
+    <div style={{ display: 'grid', gap: 16, minWidth: 0 }}>
     <div className="card" style={{ display: 'grid', gap: 8 }}>
       <b>키워드 요청</b>
       <div className="help">리스트에 없는 키워드를 요청하면 추출해서 올려 드립니다. 올라오면 알림이 갑니다. 콤마로 여러 개 가능.</div>
@@ -58,9 +65,9 @@ export default function KwCallsClient({ me, keywords, err, reqs0, reqErr, initia
       <b>키워드 <span className="cell-sub" style={{ fontWeight: 400 }}>{keywords.length.toLocaleString()}개</span></b>
       <input value={q} onChange={e => setQ(e.target.value)} placeholder="키워드 검색" />
       {err && <div style={{ color: '#B42318', fontSize: 13 }}>{err}</div>}
-      <div style={{ display: 'grid', gap: 2, maxHeight: 640, overflow: 'auto' }}>
-        {kws.map(k => <button key={k.keyword} type="button" onClick={() => load(k.keyword)} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '7px 9px', border: 0, borderRadius: 8, cursor: 'pointer', textAlign: 'left', background: k.keyword === kw ? 'var(--bg)' : 'transparent', fontWeight: k.keyword === kw ? 800 : 500, fontSize: 13.5 }}>
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{myKw.has(nk(k.keyword)) && <span style={{ fontSize: 11, fontWeight: 800, color: '#fff', background: '#7A5AF8', borderRadius: 999, padding: '1px 7px', marginRight: 6 }}>내 요청</span>}{k.keyword}</span><span className="cell-sub" style={{ whiteSpace: 'nowrap' }}>미연락 {k.open} / {k.n}</span></button>)}
+      <div style={{ display: 'grid', gap: 2, maxHeight: 640, overflowY: 'auto', overflowX: 'hidden', gridTemplateColumns: 'minmax(0, 1fr)' }}>
+        {kws.map(k => <button key={k.keyword} type="button" onClick={() => load(k.keyword)} title={k.keyword} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '7px 9px', border: 0, borderRadius: 8, cursor: 'pointer', textAlign: 'left', width: '100%', minWidth: 0, background: k.keyword === kw ? 'var(--bg)' : 'transparent', fontWeight: k.keyword === kw ? 800 : 500, fontSize: 13.5 }}>
+          <span style={{ flex: '1 1 0', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{myKw.has(nk(k.keyword)) && <span style={{ fontSize: 11, fontWeight: 800, color: '#fff', background: '#7A5AF8', borderRadius: 999, padding: '1px 7px', marginRight: 6 }}>내 요청</span>}{k.keyword}</span><span className="cell-sub" style={{ whiteSpace: 'nowrap', flex: '0 0 auto', color: k.open ? '#B54708' : undefined, fontWeight: k.open ? 700 : undefined }}>미연락 {k.open} / {k.n}</span></button>)}
         {!kws.length && !err && <div className="cell-sub" style={{ padding: 8 }}>{keywords.length ? '검색 결과 없음' : '아직 업체가 없습니다 — 총괄이 「수동 발송 엑셀」에서 추출기 CSV 를 올리면 쌓입니다'}</div>}
       </div>
     </div>
@@ -68,13 +75,13 @@ export default function KwCallsClient({ me, keywords, err, reqs0, reqErr, initia
     <div className="card" style={{ minWidth: 0 }}>
       {!kw ? <div className="cell-sub" style={{ padding: 24, textAlign: 'center' }}>왼쪽에서 키워드를 골라 주세요</div> : <>
         <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
-          <b style={{ fontSize: 16 }}>{kw}</b><span className="cell-sub">{busy ? '불러오는 중…' : `${view.length} / ${rows.length}곳`}</span>
+          <b style={{ fontSize: 16 }}>{kw}</b><span className="cell-sub">{busy ? '불러오는 중…' : `${view.length} / ${grouped.length}곳`}</span>
           <label style={{ display: 'flex', gap: 5, alignItems: 'center', fontSize: 13 }}><input type="checkbox" checked={only010} onChange={e => setOnly010(e.target.checked)} style={{ width: 'auto' }} /> 010 번호만</label>
           <label style={{ display: 'flex', gap: 5, alignItems: 'center', fontSize: 13 }}><input type="checkbox" checked={onlyOpen} onChange={e => setOnlyOpen(e.target.checked)} style={{ width: 'auto' }} /> 미연락만</label>
         </div>
         <div style={{ overflow: 'auto' }}><table><thead><tr><th>업체 · 사업자번호</th><th>대표자</th><th>전화</th><th>이메일</th><th style={{ minWidth: 250 }}>결과 · 메모</th><th>담당</th></tr></thead>
           <tbody>{view.map(r => { const rsvMine = r.reserved_by === me.id, rsvOther = !!r.reserved_by && !rsvMine; const take = !!r.claimed_by && r.claimed_by !== me.id && !me.boss && (['부재', '거절'].includes(r.result) || (['관심', '재연락'].includes(r.result) && (!r.result_at || Date.now() - new Date(r.result_at).getTime() > 7 * 86400e3))); const mine = me.boss || r.claimed_by === me.id || (!r.claimed_by && !rsvOther) || take; const prevLine = (p: { who: string; result: string; memo: string; at: string }, i: number) => <div key={i} className="cell-sub" style={{ fontSize: 12 }}>이전 · <b style={{ color: COLOR[p.result] ?? 'inherit' }}>{p.result || '-'}</b> · {p.who || '-'} {p.at ? ` · ${md(p.at).slice(0, 5)}` : ''}{p.memo ? ` · “${p.memo}”` : ''}</div>; return <tr key={r.id} style={{ opacity: r.result === '거절' ? .55 : 1, background: rsvMine ? 'rgba(122,90,248,.07)' : undefined }}>
-            <td><div style={{ fontWeight: 700 }}>{rsvMine && <span style={{ fontSize: 11, fontWeight: 800, color: '#fff', background: '#7A5AF8', borderRadius: 999, padding: '1px 7px', marginRight: 6 }}>내 요청</span>}{rsvOther && <span title="요청한 직원에게 7일간 우선권이 있습니다" style={{ fontSize: 11, fontWeight: 700, color: '#667085', border: '1px solid #D0D5DD', borderRadius: 999, padding: '1px 7px', marginRight: 6 }}>{r.reserved_name || '다른 직원'} 요청</span>}{r.store_url ? <a href={r.store_url} target="_blank" rel="noreferrer">{r.store_name}</a> : r.store_name}</div><div className="cell-sub">{[r.company, r.address.split(' ').slice(0, 2).join(' ')].filter(Boolean).join(' · ')}</div>{r.biz_no && <div className="cell-sub">사업자 <button type="button" onClick={() => copy(r.biz_no.replace(/\D/g, ''))} title="누르면 복사 (숫자만)" style={{ border: 0, background: 'none', cursor: 'pointer', padding: 0, fontSize: 12.5, color: 'inherit', fontWeight: 700 }}>{bz(r.biz_no)}</button></div>}</td>
+            <td><div style={{ fontWeight: 700 }}>{rsvMine && <span style={{ fontSize: 11, fontWeight: 800, color: '#fff', background: '#7A5AF8', borderRadius: 999, padding: '1px 7px', marginRight: 6 }}>내 요청</span>}{rsvOther && <span title="요청한 직원에게 7일간 우선권이 있습니다" style={{ fontSize: 11, fontWeight: 700, color: '#667085', border: '1px solid #D0D5DD', borderRadius: 999, padding: '1px 7px', marginRight: 6 }}>{r.reserved_name || '다른 직원'} 요청</span>}{r.store_url ? <a href={r.store_url} target="_blank" rel="noreferrer">{r.store_name}</a> : r.store_name}</div><div className="cell-sub">{[r.company, r.address.split(' ').slice(0, 2).join(' ')].filter(Boolean).join(' · ')}</div>{r.dups.length > 0 && <div className="cell-sub" title={r.dups.map(d => d.store_name).join(', ')} style={{ color: '#7A5AF8' }}>같은 번호 {r.dups.length}곳 더: {r.dups.slice(0, 3).map(d => d.store_name).join(', ')}{r.dups.length > 3 ? ' …' : ''}</div>}{r.biz_no && <div className="cell-sub">사업자 <button type="button" onClick={() => copy(r.biz_no.replace(/\D/g, ''))} title="누르면 복사 (숫자만)" style={{ border: 0, background: 'none', cursor: 'pointer', padding: 0, fontSize: 12.5, color: 'inherit', fontWeight: 700 }}>{bz(r.biz_no)}</button></div>}</td>
             <td style={{ whiteSpace: 'nowrap' }}>{r.rep || '-'}</td>
             <td style={{ whiteSpace: 'nowrap' }}>{r.phone ? <button type="button" onClick={() => copy(r.phone)} title="누르면 복사" style={{ border: 0, background: 'none', cursor: 'pointer', padding: 0, fontWeight: 700, fontSize: 13.5 }}>{r.phone}</button> : '-'}</td>
             <td className="cell-sub">{r.email ? <button type="button" onClick={() => copy(r.email)} title="누르면 복사" style={{ border: 0, background: 'none', cursor: 'pointer', padding: 0, fontSize: 12.5, color: 'inherit' }}>{r.email}</button> : '-'}</td>

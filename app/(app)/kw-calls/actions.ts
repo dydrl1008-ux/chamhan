@@ -1,4 +1,5 @@
 'use server';
+import { isBigMall } from '@/lib/bigMalls';
 import { getProfile } from '@/lib/auth/session';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 type R<T = {}> = ({ ok: true; msg: string } & T) | { ok: false; msg: string };
@@ -36,7 +37,8 @@ export async function kwContacts(keyword: string): Promise<R<{ rows: Contact[] }
   const names = new Map<string, string>(); if (ids.length) { const { data: ps } = await sb.from('profiles').select('id,name').in('id', ids); for (const p of ps ?? []) names.set(p.id, p.name); }
   const rows = (data ?? []).map(r => { const rv = live(r); return { ...r, prev: logs.filter(l => l.contact_id === r.id).slice(0, 5).map(l => ({ who: names.get(l.user_id) ?? '', result: l.result, memo: l.memo, at: l.created_at })), claimed_name: r.claimed_by ? names.get(r.claimed_by) ?? '' : '', reserved_by: rv ? r.reserved_by : null, reserved_until: rv ? r.reserved_until : null, reserved_name: rv ? names.get(r.reserved_by) ?? '' : '' }; }) as Contact[];
   const boss = me.role === 'head' || me.role === 'admin';
-  const vis = boss ? rows : rows.filter(r => !r.reserved_by || r.reserved_by === me.id);   // 다른 직원 요청 건은 요청자·총괄만 봄
+  const real = rows.filter(r => !isBigMall(r.store_name));   // G마켓·11번가 같은 오픈마켓·대형몰은 영업 대상이 아니라 뺀다
+  const vis = boss ? real : real.filter(r => !r.reserved_by || r.reserved_by === me.id);   // 다른 직원 요청 건은 요청자·총괄만 봄
   const rank = (r: Contact) => r.reserved_by === me.id ? 0 : 1;   // 내 요청 건을 맨 위로
   return { ok: true, msg: '', rows: vis.sort((a, b) => rank(a) - rank(b)) };
 }

@@ -12,7 +12,7 @@ export default async function TeamCalls({ teamId, teamName, from, to, sums, miss
   const people = (ppl ?? []) as { id: string; name: string }[]; if (!people.length) return null; const ids = people.map(p => p.id);
   const days: string[] = []; for (let d = from; d <= to && days.length < 14; d = addDays(d, 1)) days.push(d);
   const [kw] = await Promise.all([   // 날짜별 콜 리스트 합계(sums)는 페이지에서 한 번만 읽어 팀마다 나눠 쓴다 (팀 수만큼 같은 조회를 반복하지 않게)
-    supabaseAdmin().from('kw_contacts').select('claimed_by,result,result_at').in('claimed_by', ids).neq('result', '').gte('result_at', `${from}T00:00:00+09:00`).lt('result_at', `${addDays(to, 1)}T00:00:00+09:00`).limit(10000),
+    supabaseAdmin().from('kw_contacts').select('claimed_by,result,result_at,phone').in('claimed_by', ids).neq('result', '').gte('result_at', `${from}T00:00:00+09:00`).lt('result_at', `${addDays(to, 1)}T00:00:00+09:00`).limit(10000),
   ]);
   const { data: lg } = await supabaseAdmin().from('kw_contact_logs').select('user_id,result,created_at').in('user_id', ids).neq('result', '').gte('created_at', `${from}T00:00:00+09:00`).lt('created_at', `${addDays(to, 1)}T00:00:00+09:00`).limit(10000);   // 이어받기 전 담당자 기록 (0091, 실행 전엔 빈 값)
   const K = [...(kw.data ?? []), ...(lg ?? []).map((l: any) => ({ claimed_by: l.user_id, result: l.result, result_at: l.created_at }))] as { claimed_by: string; result: string; result_at: string }[];
@@ -22,7 +22,7 @@ export default async function TeamCalls({ teamId, teamName, from, to, sums, miss
   const workdays = Math.max(1, days.filter(d => d <= today && dow(d) >= 1 && dow(d) <= 5).length); const single = days.length === 1; const hasToday = days.includes(today);
   const rows = people.map(p => {
     const per = sums.map(s => { const c: Record<string, number> = {}; for (const r of s) if (r.assigned_to === p.id) c[r.status] = (c[r.status] ?? 0) + r.cnt; const tot = Object.values(c).reduce((a, b) => a + b, 0); return { tot, left: c.assigned ?? 0, done: tot - (c.assigned ?? 0), hot: c.interested ?? 0, won: c.won ?? 0, no: (c.rejected ?? 0) + (c.called ?? 0) }; });
-    const sum = (f: (x: typeof per[number]) => number) => per.reduce((a, x) => a + f(x), 0); const mine = K.filter(k => k.claimed_by === p.id); const ti = days.indexOf(today);
+    const sum = (f: (x: typeof per[number]) => number) => per.reduce((a, x) => a + f(x), 0); const seenPh = new Set<string>(); const mine = K.filter(k => k.claimed_by === p.id).filter(k => { const d = String((k as any).phone ?? '').replace(/\D/g, ''); if (d.length < 8) return true; if (seenPh.has(d)) return false; seenPh.add(d); return true; }); /* 같은 번호로 묶여 한 번에 남긴 결과는 한 통화로 센다 */ const ti = days.indexOf(today);
     return { ...p, per, done: sum(x => x.done), hot: sum(x => x.hot), won: sum(x => x.won), no: sum(x => x.no), tot: sum(x => x.tot), left: ti >= 0 ? per[ti].left : 0, kw: mine.length, khot: mine.filter(k => k.result === '관심').length, kwon: mine.filter(k => k.result === '계약').length, kno: mine.filter(k => k.result === '부재' || k.result === '거절').length, ...(() => { const r = [...(L.get(p.id)?.values() ?? [])]; return { lr: r.length, lhot: r.filter(x => x === '관심').length, lwon: r.filter(x => x === '계약').length, lno: r.filter(x => x === '부재' || x === '거절').length }; })() };
   });
   const S = (f: (r: typeof rows[number]) => number) => rows.reduce((a, r) => a + f(r), 0); const n = { textAlign: 'right' as const }; const v = (x: number) => x || '-'; const sep = { borderLeft: '2px solid var(--line, #E4E7EC)' };
