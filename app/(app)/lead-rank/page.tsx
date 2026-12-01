@@ -58,10 +58,10 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
   // 누가 들고 있는지 — 다른 직원이 가져간 업체는 숨긴다 (총괄·대표는 전부 보고, 본인 것은 표시만)
   const claims = await claimsFor(sb, sel ? grid.map(x => x.m) : dropAll.map(d => d.mall));
   const calls = await callsFor(sb, sel ? grid.map(x => x.m) : dropAll.map(d => d.mall)); const meC = { id: p.id, boss };
-  // 키워드별 미연락 — 그 키워드 순위표의 전화 있는 몰 수에서, 이미 결과를 남겼거나 누가 가져간 몰 수를 뺀다 (0119 lead_kw_done)
+  // 키워드별 미연락 — 그 키워드 순위표의 몰 수(전화 유무와 무관)에서, 이미 결과를 남겼거나 누가 가져간 몰 수를 뺀다 (0119 lead_kw_done)
   { const doneBy = new Map<string, number>(); let okFn = true;
     for (let i = 0; i < 8; i++) { const { data, error } = await sb.rpc('lead_kw_done', { p_day: day }).range(i * 1000, i * 1000 + 999); if (error) { okFn = false; break; } (data ?? []).forEach((x: any) => doneBy.set(x.keyword, x.done ?? 0)); if ((data ?? []).length < 1000) break; }
-    list.forEach(k => { k.open = okFn && k.malls > 0 ? Math.max(0, k.phone - (doneBy.get(k.keyword) ?? 0)) : -1; }); }
+    list.forEach(k => { k.open = okFn && k.malls > 0 ? Math.max(0, k.malls - (doneBy.get(k.keyword) ?? 0)) : -1; }); }
   // 하락 업체 순서 — 영업사원은 사람마다 다른 순서(그날 하루는 고정)로 섞어 같은 업체에 몰리지 않게 한다. 총괄·대표는 순위 높던 순
   const hash = (t: string) => { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
   const dropOrder = (a: any, b: any) => boss ? a.rank_prev - b.rank_prev : hash(p.id + day + a.keyword + a.mall) - hash(p.id + day + b.keyword + b.mall);

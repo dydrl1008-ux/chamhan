@@ -26,7 +26,7 @@ export default function KwList({ rows, sel }: { rows: Kw[]; sel: string }) {
         <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: r.keyword === sel ? 800 : 500, fontSize: 13.5 }}>{r.keyword}</span>
         {r.malls > 0 && <span className="num" title="전화 있는 몰 / 몰 (가격비교 제외)" style={{ fontSize: 11.5, fontWeight: 700, color: low(r) ? '#B42318' : '#667085' }}>☎{r.phone}/{r.malls}</span>}
         {r.drops > 0 && <span className="num" style={{ fontSize: 12, fontWeight: 800, color: '#B42318', background: '#FEE4E2', borderRadius: 999, padding: '1px 8px' }}>▼{r.drops}</span>}
-        {r.open >= 0 && <span className="num" title="이 키워드 순위표에서 전화가 있는 몰 중 아직 아무도 결과를 남기거나 가져가지 않은 곳" style={{ fontSize: 11.5, fontWeight: r.open > 0 ? 800 : 500, color: r.open > 0 ? '#B54708' : '#98A2B3', flex: 'none' }}>미연락 {r.open}</span>}
+        {r.open >= 0 && <span className="num" title="이 키워드 순위표의 몰 중 아직 아무도 결과를 남기거나 가져가지 않은 곳" style={{ fontSize: 11.5, fontWeight: r.open > 0 ? 800 : 500, color: r.open > 0 ? '#B54708' : '#98A2B3', flex: 'none' }}>미연락 {r.open}</span>}
       </Link>)}
       {view.length > show && <button type="button" className="btn ghost" style={{ width: '100%', borderRadius: 0 }} onClick={() => setShow(s => s + 300)}>더 보기 ({(view.length - show).toLocaleString()}개 남음)</button>}
       {!view.length && <div style={{ padding: 20, color: 'var(--muted)', textAlign: 'center', fontSize: 13 }}>해당하는 키워드가 없습니다</div>}
