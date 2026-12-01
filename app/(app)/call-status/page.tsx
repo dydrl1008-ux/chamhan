@@ -43,6 +43,6 @@ export default async function CallStatusPage({ searchParams }: { searchParams: {
       <span className="help">한 번에 최대 14일</span>
     </div>
     {teams.length ? teams.map(t => <TeamCalls key={`${t.id}:${from}:${to}`} teamId={t.id} teamName={t.name} from={from} to={to} sums={sums} missing={missing} />) : <div className="card">팀이 배정되지 않았습니다.</div>}
-    <span className="help">날짜별 숫자와 「처리」 = 오늘의 콜 리스트에서 결과(관심·계약·거절·부재)를 남긴 건수. 「일평균」 = 처리 합계 ÷ 기간 안의 평일 수. 「키워드 콜」 = 그 기간에 키워드 콜 리스트에 결과를 남긴 업체 수(같은 업체는 마지막 결과 한 번만). 워크허브 밖에서 건 전화는 잡히지 않습니다. 키워드 콜 상세는 <Link href="/kw-calls">키워드 콜 리스트</Link> 맨 위 표에서 이름을 누르면 보입니다</span>
+    <span className="help">날짜별 숫자와 「처리」 = 오늘의 콜 리스트에서 결과(관심·계약·거절·부재)를 남긴 건수. 「일평균」 = 처리 합계 ÷ 기간 안의 평일 수. 「키워드 콜」 = 그 기간에 키워드 콜 리스트에 결과를 남긴 업체 수(같은 업체는 마지막 결과 한 번만). 「순위 수집」 = 콜 리스트 순위 수집 화면에서 결과를 남긴 업체 수(같은 방식). 워크허브 밖에서 건 전화는 잡히지 않습니다. 키워드 콜 상세는 <Link href="/kw-calls">키워드 콜 리스트</Link> 맨 위 표에서 이름을 누르면 보입니다</span>
   </div>;
 }
