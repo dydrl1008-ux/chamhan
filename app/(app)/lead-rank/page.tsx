@@ -60,7 +60,8 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
   const claims = await claimsFor(sb, allM);
   const calls = await callsFor(sb, allM); const meC = { id: p.id, boss };
   // 키워드별 미연락 — 오늘 하락 업체 중 전화가 있고, 아직 결과도 없고 아무도 가져가지 않은 곳
-  { const openBy: Record<string, number> = {}; dropAll.forEach(d => { if (d.phone && !calls.get(d.mall)?.result && !claims.get(d.mall)) openBy[d.keyword] = (openBy[d.keyword] ?? 0) + 1; }); list.forEach(k => { k.open = openBy[k.keyword] ?? 0; }); }
+  { const openBy: Record<string, number> = {}; const phoneOk = hasFn && dropAll.some(d => d.phone);   // 연락처 조회가 실패한 때에는 전화 조건을 빼고 센다 (전부 0 으로 나오지 않게)
+    dropAll.forEach(d => { if ((d.phone || !phoneOk) && !calls.get(d.mall)?.result && !claims.get(d.mall)) openBy[d.keyword] = (openBy[d.keyword] ?? 0) + 1; }); list.forEach(k => { k.open = openBy[k.keyword] ?? 0; }); }
   // 하락 업체 순서 — 영업사원은 사람마다 다른 순서(그날 하루는 고정)로 섞어 같은 업체에 몰리지 않게 한다. 총괄·대표는 순위 높던 순
   const hash = (t: string) => { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
   const dropOrder = (a: any, b: any) => boss ? a.rank_prev - b.rank_prev : hash(p.id + day + a.keyword + a.mall) - hash(p.id + day + b.keyword + b.mall);
