@@ -2,8 +2,9 @@ import { redirect } from 'next/navigation';
 import { createClient } from '@supabase/supabase-js';
 import { getProfile } from '@/lib/auth/session';
 import { PageHeader, Section, Empty } from '@/components/ui';
-import { mallLookup, claimsFor, LEAD_ST, PAGE1, MIN_DROP, type Item } from '@/lib/leadRank';
+import { mallLookup, claimsFor, rankIn, kstNow, LEAD_ST, PAGE1, MIN_DROP, type Item } from '@/lib/leadRank';
 import ClaimBtn from '../ClaimBtn';
+import RecheckBtn from '../RecheckBtn';
 import KwCtxCard from '@/components/KwCtxCard';
 import { kwContext } from '@/lib/kwContext';
 export const dynamic = 'force-dynamic';
@@ -30,6 +31,9 @@ export default async function Page({ searchParams }: { searchParams: { mall?: st
   ]);
   const claim = claims.get(mall); if (claim && !boss && claim.user_id !== p.id) return <div style={{ display: 'grid', gap: 14 }}><PageHeader title="한 장 요약" /><div className="card"><Empty>다른 직원이 가져간 업체입니다.</Empty></div></div>;
   const snaps = (snapsD ?? []) as { day: string; items: Item[]; fetched_at: string }[]; const cur = snaps[0], prev = snaps[1];
+  // 지금 순위 — 오늘 「지금 다시 조회」한 기록이 있으면 (0116 실행 전이면 없음)
+  let nowR: number | null | undefined, nowAt = ''; if (cur && cur.day === kstNow().day) { const { data: nw } = await sb.from('lead_kw_snap').select('now_items,now_at').eq('keyword', kw).eq('day', cur.day).maybeSingle();
+    if (nw?.now_at) { nowAt = new Date(new Date(nw.now_at).getTime() + 9 * 3600e3).toISOString().slice(11, 16); const m0 = [...cur.items].filter(x => x.m === mall).sort((a, b) => a.r - b.r)[0] ?? ([...(prev?.items ?? [])].filter(x => x.m === mall)[0]); nowR = rankIn(nw.now_items as Item[], { p: m0?.p, m: mall }); } }
   const mine = (sn?: { items: Item[] }) => sn ? [...sn.items].filter(x => x.m === mall).sort((a, b) => a.r - b.r)[0] ?? null : null;
   const me = mine(cur), was = mine(prev); const series = [...snaps].reverse().map(sn => ({ day: sn.day, r: mine(sn)?.r ?? null }));
   const c = look.get(mall); const phone = c?.phone ?? '', email = c?.email ?? ''; const info = (up ?? [])[0] as any;
@@ -111,6 +115,9 @@ export default async function Page({ searchParams }: { searchParams: { mall?: st
         <div style={{ display: 'flex', gap: 14, alignItems: 'baseline', flexWrap: 'wrap' }}>
           <b className="num" style={{ fontSize: 28, color: tone(me?.r ?? null) }}>{me ? `${me.r}위` : '100위 밖'}</b>
           {was && <span>{md(prev!.day)} {was.r}위 {me ? me.r !== was.r && <b style={{ color: me.r > was.r ? R : G }}>{me.r > was.r ? `▼${me.r - was.r}` : `▲${was.r - me.r}`}</b> : <b style={{ color: R }}>이탈</b>}</span>}
+        
+          {nowAt ? <span style={{ padding: '2px 10px', borderRadius: 999, background: '#EEF4FF', fontWeight: 700 }}>지금 {nowR != null ? `${nowR}위` : '100위 밖'} <span style={{ fontWeight: 500, color: M }}>({nowAt} 조회)</span></span> : null}
+          <RecheckBtn keyword={kw} small />
         </div>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>{series.map(s => <span key={s.day} className="chip"><span style={sub}>{md(s.day)}</span> <b className="num" style={{ color: tone(s.r) }}>{s.r ?? '–'}</b></span>)}</div>
         {prod && <div style={sub}>상품: {prod.u ? <a href={prod.u} target="_blank" rel="noreferrer">{prod.t || '상품 열기'} ↗</a> : prod.t}</div>}

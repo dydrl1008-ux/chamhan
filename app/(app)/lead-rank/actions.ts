@@ -2,7 +2,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { revalidatePath } from 'next/cache';
 import { getProfile } from '@/lib/auth/session';
-import { leadRankCfg, setCfg, runBatch, todo, kstNow, refreshCoverage, CLAIM_DAYS } from '@/lib/leadRank';
+import { leadRankCfg, setCfg, runBatch, todo, kstNow, refreshCoverage, CLAIM_DAYS, recheckKw, RECHECK_MIN } from '@/lib/leadRank';
 const admin = () => createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
 type R = { ok: boolean; msg: string };
 async function lead() { const p = await getProfile(); return p && (p.role === 'admin' || p.role === 'head') ? p : null; }
@@ -96,4 +96,12 @@ export async function claimLead(v: { keyword: string; mall: string; phone: strin
   if (error) return { ok: false, msg: /lead_claim/.test(error.message) ? 'SQL 0114 를 먼저 실행해야 합니다 (총괄에게 알려 주세요)' : error.message };
   const j = (data ?? {}) as any; if (!j.ok) return { ok: false, msg: j.msg || '가져가지 못했습니다' };
   revalidatePath('/lead-rank'); return { ok: true, msg: `「${mall}」 내 DB에 담았습니다 — ${CLAIM_DAYS}일 동안 다른 직원에게 안 보입니다` };
+}
+
+/** 지금 순위 다시 조회 (전 직원) — 같은 키워드는 30분 안에는 저장된 결과를 쓴다. 하락 판정(아침 기록)은 바뀌지 않는다 */
+export async function recheckLeadKw(keyword: string): Promise<R> {
+  const p = await getProfile(); if (!p || !p.is_active) return { ok: false, msg: '로그인 필요' };
+  try { const r = await recheckKw(admin(), keyword, p.id); const t = new Date(new Date(r.at).getTime() + 9 * 3600e3).toISOString().slice(11, 16);
+    revalidatePath('/lead-rank'); return { ok: true, msg: r.cached ? `${t} 조회 결과가 있어 그대로 보여 드립니다 (${RECHECK_MIN}분 안에는 다시 조회하지 않음)` : r.first ? `‘${keyword}’ 오늘 첫 조회 — ${r.n}개` : `‘${keyword}’ ${t} 기준으로 다시 조회했습니다 (${r.n}개)` }; }
+  catch (e: any) { const m = String(e?.message ?? e); return { ok: false, msg: /빠른|too many|429/.test(m) ? '조회가 몰려 있습니다. 1분 뒤 다시 눌러 주세요' : m.slice(0, 160) }; }
 }

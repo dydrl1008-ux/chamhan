@@ -19,13 +19,15 @@ export async function leadRankCfg(sb: Sb = admin()) {
 export const setCfg = (sb: Sb, key: string, value: string) => sb.from('app_settings').upsert({ key, value, updated_at: new Date().toISOString() }, { onConflict: 'key' });
 
 /** 키워드 하나 조회 → 오늘 기록 저장 → 전날 기록과 비교해 하락 저장. 걸린 시간(ms) 반환 */
+const toItems = (products: any[]): Item[] => products.filter(p => p.rank > 0).map(p => ({ r: p.rank, p: pidOf(p.link) || (!p.mallName && p.nvmid ? 'c' + p.nvmid : ''), m: (p.mallName || '').trim(), u: (p.link || '').split('?')[0].slice(0, 300), t: (p.productTitle || '').slice(0, 80), v: p.reviewCount || 0, c: p.hitStarScore || 0, s: p.saleStarScore || 0, q: p.qualityStarScore || 0, k: p.keepCnt || 0, w: p.lowPrice || 0 })).sort((a, b) => a.r - b.r);
+
 export async function fetchOne(sb: Sb, kw: string, userId: string, day: string): Promise<{ ms: number; n: number; drops: number }> {
   const t0 = Date.now();
   // 오늘 이미 조회된 키워드(순위 체크·시크릿 지수)는 저장된 결과를 쓴다 → 같은 키워드를 하루에 두 번 과금하지 않음
   const { data: hit } = await sb.from('nsc_searches').select('fetched_at').eq('keyword', kw).maybeSingle();
   const today = !!hit && new Date(new Date(hit.fetched_at).getTime() + 9 * 3600e3).toISOString().slice(0, 10) === day;
   const res = await search(kw, userId, !today, true);
-  const items: Item[] = (res.products ?? []).filter(p => p.rank > 0).map(p => ({ r: p.rank, p: pidOf(p.link) || (!p.mallName && p.nvmid ? 'c' + p.nvmid : ''), m: (p.mallName || '').trim(), u: (p.link || '').split('?')[0].slice(0, 300), t: (p.productTitle || '').slice(0, 80), v: p.reviewCount || 0, c: p.hitStarScore || 0, s: p.saleStarScore || 0, q: p.qualityStarScore || 0, k: p.keepCnt || 0, w: p.lowPrice || 0 })).sort((a, b) => a.r - b.r);
+  const items: Item[] = toItems(res.products ?? []);
   if (!items.length) throw new Error('결과 없음');
   const ms = Date.now() - t0;
   await sb.from('lead_kw_snap').upsert({ keyword: kw, day, items, n: items.length, fetched_at: new Date().toISOString() }, { onConflict: 'keyword,day' });
@@ -146,4 +148,25 @@ export async function claimsFor(sb: Sb, malls: string[]): Promise<Map<string, Cl
   for (let i = 0; i < list.length; i += 2000) { const { data, error } = await sb.rpc('lead_claims_for', { p_malls: list.slice(i, i + 2000) }); if (error) return out;
     (data ?? []).forEach((x: any) => out.set(x.mall, { user_id: x.user_id, user_name: x.user_name ?? '', until: x.until, paid: !!x.paid })); }
   return out;
+}
+
+export const RECHECK_MIN = 30;   // 같은 키워드 「지금 다시 조회」 간격 — 누가 눌렀든 이 시간 안에는 저장된 결과를 쓴다
+/** 지금 순위 다시 조회 — 아침 기록(items)은 건드리지 않고 now_items 에만 담는다. 오늘 아침 기록이 아직 없으면 그 조회를 아침 기록으로 삼는다 */
+export async function recheckKw(sb: Sb, kwIn: string, userId: string): Promise<{ at: string; cached: boolean; first: boolean; n: number }> {
+  const kw = String(kwIn ?? '').trim().replace(/\s+/g, ' '); if (!kw) throw new Error('키워드가 없습니다'); const day = kstNow().day;
+  const { data: sn, error } = await sb.from('lead_kw_snap').select('day,now_at,now_items,fetched_at,n').eq('keyword', kw).eq('day', day).maybeSingle();
+  if (error) throw new Error(/now_at|now_items/.test(error.message) ? 'SQL 0116 을 먼저 실행해야 합니다 (총괄에게 알려 주세요)' : error.message);
+  if (!sn) { const { data: k } = await sb.from('lead_kw').select('keyword').eq('keyword', kw).maybeSingle(); if (!k) throw new Error('수집 키워드에 없는 키워드입니다');
+    const r = await fetchOne(sb, kw, userId, day); return { at: new Date().toISOString(), cached: false, first: true, n: r.n }; }
+  const last = sn.now_at ?? sn.fetched_at; const fresh = !!last && Date.now() - new Date(last).getTime() < RECHECK_MIN * 60000;
+  if (fresh) return { at: last, cached: true, first: !sn.now_at, n: sn.now_at ? ((sn.now_items as Item[]) ?? []).length : sn.n };
+  const res = await search(kw, userId, true, true); const items = toItems(res.products ?? []); if (!items.length) throw new Error('결과 없음');
+  const at = new Date().toISOString(); const { error: e2 } = await sb.from('lead_kw_snap').update({ now_items: items, now_at: at, now_by: userId }).eq('keyword', kw).eq('day', day); if (e2) throw new Error(e2.message);
+  return { at, cached: false, first: false, n: items.length };
+}
+/** 기록(items) 안에서 그 상품·몰의 순위 — 상품번호 → 몰 이름 → (가격비교) 상품명 순 */
+export function rankIn(items: Item[] | null | undefined, x: { p?: string; m?: string; t?: string }): number | null {
+  if (!items) return null; let byM: number | null = null, byT: number | null = null;
+  for (const y of items) { if (x.p && y.p === x.p) return y.r; if (x.m && y.m === x.m && (byM == null || y.r < byM)) byM = y.r; if (!x.m && x.t && !y.m && y.t === x.t && byT == null) byT = y.r; }
+  return x.m ? byM : byT;
 }
