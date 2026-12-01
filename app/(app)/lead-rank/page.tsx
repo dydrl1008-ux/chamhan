@@ -120,7 +120,7 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
               <span className="pill" style={selMalls.length && selPhone / selMalls.length < LOW_COV ? { background: '#FEE4E2', color: '#B42318' } : { background: '#E0EAFF', color: '#3538CD' }}>전화 있음 {selPhone} / 몰 {selMalls.length} (가격비교·오픈마켓 제외)</span>
             </div> : <Empty>이 키워드는 아직 조회되지 않았습니다.</Empty>}
           </Section>
-          {cur && <Section title="순위표" sub={`오늘 순위 순 · 날짜별 순위 (최근 ${snaps.length}일) · 화살표는 그 전 기록 대비 · 아래쪽은 ${PAGE1}위 안에 있다가 100위 밖으로 나간 곳`} flush>
+          {cur && <Section title="순위표" sub={`오늘 순위 순 · 날짜별 순위 (최근 ${snaps.length}일) · 화살표는 그 전 기록 대비 · 분홍 줄(맨 위)은 하락·이탈 업체 — 전날 순위 높던 순, 그 아래는 오늘 순위 순`} flush>
             {lookErr && <div style={{ padding: '10px 16px', color: R, fontWeight: 600 }}>연락처를 불러오지 못했습니다 — 아래 「전화 없음」은 실제로 없는 게 아닐 수 있습니다 ({lookErr})</div>}
             <div className="tbl-wrap" style={{ maxHeight: 780, overflow: 'auto' }}><table style={{ minWidth: 980 + snaps.length * 64 }}><thead><tr><th style={{ position: 'sticky', left: 0, background: '#F9FAFB', zIndex: 1, minWidth: 320 }}>상품 · 몰</th>{nowItems && <th className="num" style={{ width: 84, background: '#EEF4FF' }}>지금 {hm(nowAt)}</th>}{snaps.map(sn => <th key={sn.day} className="num" style={{ width: 64 }}>{md(sn.day)}</th>)}<th className="num">리뷰</th><th className="num">클릭 지수</th><th className="num">판매 지수</th><th style={{ minWidth: 250 }}>결과 · 메모</th></tr></thead><tbody>
               {grid.map((x, gi) => { const o = gi >= rows.length; const r0 = o ? rankAt(x, 0) : x.r, r1 = snaps.length > 1 ? rankAt(x, 1) : null; const dd = r0 != null && r1 != null ? r1 - r0 : null;
