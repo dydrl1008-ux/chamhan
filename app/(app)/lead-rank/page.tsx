@@ -31,7 +31,7 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
   const ms = doneK.map(k => k.last_ms).filter(Boolean) as number[]; const avg = ms.length ? ms.reduce((a, b) => a + b, 0) / ms.length / 1000 : 0;
   const times = doneK.map(k => k.last_at).filter(Boolean).sort(); const hm = (s?: string) => s ? new Date(new Date(s).getTime() + 9 * 3600e3).toISOString().slice(11, 16) : '';
   const pct = total ? Math.round(done / total * 100) : 0;
-  const list: Kw[] = kwAll.map(k => ({ keyword: k.keyword, active: k.active, state: !k.active ? 'off' : k.last_day === day ? 'done' : (k.try_day === day && k.fail > 0) ? 'fail' : 'wait', drops: dropBy[k.keyword] ?? 0, prio: k.prio ?? 0, last: md(k.last_day), err: k.last_err ?? '', malls: k.cov_day === day ? (k.cov_malls ?? 0) : -1, phone: k.cov_day === day ? (k.cov_phone ?? 0) : 0 }));
+  const list: Kw[] = kwAll.map(k => ({ keyword: k.keyword, active: k.active, state: !k.active ? 'off' : k.last_day === day ? 'done' : (k.try_day === day && k.fail > 0) ? 'fail' : 'wait', drops: dropBy[k.keyword] ?? 0, prio: k.prio ?? 0, last: md(k.last_day), err: k.last_err ?? '', malls: k.cov_day === day ? (k.cov_malls ?? 0) : -1, phone: k.cov_day === day ? (k.cov_phone ?? 0) : 0, open: 0 }));
   const cov = act.filter(k => k.cov_day === day); const covM = cov.reduce((a, k) => a + (k.cov_malls ?? 0), 0), covP = cov.reduce((a, k) => a + (k.cov_phone ?? 0), 0);
   const lowN = cov.filter(k => (k.cov_malls ?? 0) >= LOW_MIN_MALLS && k.cov_phone / k.cov_malls < LOW_COV).length;
   // 고른 키워드의 순위표: 가장 최근 기록 + 그 전 기록
@@ -56,8 +56,11 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
   const grid: Item[] = [...rows, ...gone];
   const look = sel && cur ? await mallLookup(sb, grid.map(x => x.m)) : new Map<string, { phone: string; email: string; src: string; biz: string }>();
   // 누가 들고 있는지 — 다른 직원이 가져간 업체는 숨긴다 (총괄·대표는 전부 보고, 본인 것은 표시만)
-  const claims = await claimsFor(sb, sel ? grid.map(x => x.m) : dropAll.map(d => d.mall));
-  const calls = await callsFor(sb, sel ? grid.map(x => x.m) : dropAll.map(d => d.mall)); const meC = { id: p.id, boss };
+  const allM = [...new Set([...grid.map(x => x.m), ...dropAll.map(d => d.mall)])];
+  const claims = await claimsFor(sb, allM);
+  const calls = await callsFor(sb, allM); const meC = { id: p.id, boss };
+  // 키워드별 미연락 — 오늘 하락 업체 중 전화가 있고, 아직 결과도 없고 아무도 가져가지 않은 곳
+  { const openBy: Record<string, number> = {}; dropAll.forEach(d => { if (d.phone && !calls.get(d.mall)?.result && !claims.get(d.mall)) openBy[d.keyword] = (openBy[d.keyword] ?? 0) + 1; }); list.forEach(k => { k.open = openBy[k.keyword] ?? 0; }); }
   // 하락 업체 순서 — 영업사원은 사람마다 다른 순서(그날 하루는 고정)로 섞어 같은 업체에 몰리지 않게 한다. 총괄·대표는 순위 높던 순
   const hash = (t: string) => { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
   const dropOrder = (a: any, b: any) => boss ? a.rank_prev - b.rank_prev : hash(p.id + day + a.keyword + a.mall) - hash(p.id + day + b.keyword + b.mall);
