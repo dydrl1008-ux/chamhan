@@ -63,19 +63,26 @@ export async function dbAdd(rows: DbIn[], source: string, forUser?: string): Pro
   return { ok: true, msg: `${ins.length}건 등록` + (dup.length ? ` · ${dup.length}건 건너뜀(중복)` : ''), added: ins.length, dup: dup.slice(0, 200) };
 }
 /** 콜 리스트·키워드 콜 리스트의 업체를 내 DB 로 담기 */
-export async function dbFrom(kind: 'lead' | 'kw', id: number): Promise<R> {
+export async function dbFrom(kind: 'lead' | 'kw', id: number, kw?: string): Promise<R> {   // kw: 키워드 콜 리스트에서 보고 있던 키워드 — 그 키워드로 잡힌 상품 링크를 찾아 담는다
   const me = await active(); if (!me) return { ok: false, msg: '로그인 필요' };
   const sb = supabaseAdmin(); const ref = `${kind}:${id}`;
   const { data: ex, error: e0 } = await sb.from('my_db').select('id').eq('src_ref', ref).eq('owner_id', me.id).is('deleted_at', null).limit(1); if (e0) return { ok: false, msg: needSql(e0.message) };
   if (ex?.length) return { ok: false, msg: '이미 내 DB 에 있습니다' };
   let row: DbIn | null = null;
   if (kind === 'lead') { const { data } = await sb.from('leads').select('store_name,phone,keyword,category,store_url,product_url,note,assigned_to').eq('id', id).maybeSingle(); if (data && (data.assigned_to === me.id || isBoss(me))) row = { name: data.store_name, phone: data.phone ?? '', kind: '스토어', item: data.keyword ?? '', url: data.product_url || data.store_url || '', note1: data.note ?? '' }; }
-  else { const { data } = await sb.from('kw_contacts').select('store_name,phone,biz_no,store_url,keywords,memo,result').eq('id', id).maybeSingle(); if (data) row = { name: data.store_name, phone: data.phone ?? '', biz_no: data.biz_no ?? '', kind: '스토어', item: (data.keywords ?? [])[0] ?? '', url: data.store_url ?? '', note1: [data.result, data.memo].filter(Boolean).join(' · ') }; }
+  else { const { data } = await sb.from('kw_contacts').select('store_name,phone,biz_no,store_url,keywords,memo,result').eq('id', id).maybeSingle();
+    if (data) { // 순위 체크는 상품 링크가 있어야 하므로, 그 키워드의 최근 순위 기록에서 이 스토어 상품을 찾아 URL 칸에 넣고 스토어 링크는 URL2 로 보낸다. 못 찾으면 전처럼 스토어 링크
+      const nk = (t: string) => String(t ?? '').toLowerCase().replace(/\s|\(주\)|주식회사|스토어|store|공식/g, '').replace(/몰$/, ''); const me2 = nk(data.store_name);
+      const cands = Array.from(new Set([String(kw ?? '').trim(), ...((data.keywords ?? []) as string[])].filter(Boolean))).slice(0, 6); let hit: { k: string; u: string; r: number; t: string } | null = null;
+      for (const k of cands) { const { data: sn } = await sb.from('lead_kw_snap').select('items').eq('keyword', k).order('day', { ascending: false }).limit(1).maybeSingle();
+        const it = ((sn?.items ?? []) as any[]).filter(x => x?.m && x?.u && nk(x.m) === me2).sort((a, b) => a.r - b.r)[0]; if (it) { hit = { k, u: it.u, r: it.r, t: it.t ?? '' }; break; } }
+      row = { name: data.store_name, phone: data.phone ?? '', biz_no: data.biz_no ?? '', kind: '스토어', item: hit?.k || String(kw ?? '').trim() || (data.keywords ?? [])[0] || '', url: hit?.u || data.store_url || '', url2: hit ? (data.store_url ?? '') : '',
+        note1: [data.result, data.memo, hit ? `'${hit.k}' ${hit.r}위 상품: ${hit.t}`.slice(0, 120) : ''].filter(Boolean).join(' · ') }; } }
   if (!row) return { ok: false, msg: '업체를 찾지 못했습니다' };
   const c = clean({ ...row, contact_date: new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10) });
   if (c.phone_key.length >= 8) { const { data: d } = await sb.from('my_db').select('owner_id,status').eq('phone_key', c.phone_key).is('deleted_at', null).limit(50); if (d?.some(x => x.owner_id === me.id)) return { ok: false, msg: '같은 전화번호가 이미 내 DB 에 있습니다' }; if (d?.some(x => x.status === '결제')) return { ok: false, msg: '다른 직원의 결제 고객입니다' }; }
   const { error } = await sb.from('my_db').insert({ ...c, owner_id: me.id, created_by: me.id, source: kind === 'lead' ? '콜리스트' : '키워드콜', src_ref: ref });
-  return error ? { ok: false, msg: needSql(error.message) } : { ok: true, msg: `「${c.name}」 내 DB 에 담았습니다` };
+  return error ? { ok: false, msg: needSql(error.message) } : { ok: true, msg: `「${c.name}」 내 DB 에 담았습니다` + (kind === 'kw' ? (/\/(products|catalog)\/\d+/.test(c.url) ? ' · 상품 링크 포함' : ' · 상품 링크를 못 찾아 스토어 링크로 담았습니다') : '') };
 }
 /** 한 칸 고치기 — 본인 또는 총괄. 상태를 결제로 바꾸면 결제 시각이 찍힌다 */
 export async function dbUpdate(id: number, patch: Partial<DbIn>): Promise<R<{ row: DbRow }>> {
