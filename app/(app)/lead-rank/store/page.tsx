@@ -5,6 +5,7 @@ import { PageHeader, Section, Empty } from '@/components/ui';
 import { mallLookup, claimsFor, rankIn, kstNow, LEAD_ST, PAGE1, MIN_DROP, type Item } from '@/lib/leadRank';
 import ClaimBtn from '../ClaimBtn';
 import RecheckBtn from '../RecheckBtn';
+import CopyBtn from '../CopyBtn';
 import KwCtxCard from '@/components/KwCtxCard';
 import { kwContext } from '@/lib/kwContext';
 export const dynamic = 'force-dynamic';
@@ -94,6 +95,20 @@ export default async function Page({ searchParams }: { searchParams: { mall?: st
   const oDrop = others.filter(o => o.was != null && (o.now == null || o.now - o.was >= MIN_DROP)); if (oDrop.length) pts.push(`다른 키워드에서도 같이 내려갔습니다 (${oDrop.slice(0, 3).map(o => o.keyword).join(', ')})`);
   ctx.lines.slice(0, 2).forEach(t => pts.push(`'${kw}' ${t}`));
   if (won) pts.push('계약 이력이 있는 업체입니다 — 통화 전 확인'); else if (rejected) pts.push('거절 이력이 있습니다 — 통화 전 확인');
+  // 콜 스크립트 — 위 숫자를 문장 틀에 끼워 넣는다 (순위 약속·작업 방식·비용 문구 없음). 업체 기록이 없으면 만들지 않는다
+  const script: { h: string; t: string }[] = [];
+  if (me || was) { const today = kstNow().day; const dd = (a: string, b: string) => Math.round((Date.parse(a) - Date.parse(b)) / 86400e3);
+    const nowW = cur!.day === today ? '오늘' : `${md(cur!.day)} 기준`; const prevW = prev ? (cur!.day === today && dd(cur!.day, prev.day) === 1 ? '어제' : `${md(prev.day)}에`) : '';
+    const dropped = !!(was && me && me.r > was.r), gone = !!(was && !me);
+    script.push({ h: '첫마디', t: `안녕하세요 대표님, 참한기획 ${p.name || ''}입니다.\n네이버쇼핑 '${kw}' 순위 보다가 연락드렸습니다. 잠깐 통화 괜찮으실까요?` });
+    script.push({ h: '연락 이유', t: gone ? `${prevW} ${was!.r}위에 계셨는데 ${nowW} 100위 안에서 안 보여서요.\n혹시 알고 계셨나요?`
+      : dropped ? (was!.r <= PAGE1 && me!.r > PAGE1 ? `${prevW} 1페이지 ${was!.r}위에 계셨는데 ${nowW} ${me!.r}위로 2페이지로 넘어가 있어서요.` : `${prevW} ${was!.r}위에 계셨는데 ${nowW} ${me!.r}위로 내려가 있어서요.`) + '\n혹시 알고 계셨나요?'
+      : `${nowW} '${kw}' ${me!.r}위에 계신데, 상품 상태를 항목별로 보다가 말씀드릴 게 있어서요.` });
+    if (cmp.length) script.push({ h: '짚어 줄 것', t: gapN.length ? `상품을 보니 ${okN.length ? okN.slice(0, 2).join('·') + ' 쪽은 10위권 수준인데, ' : ''}${gapN[0]} 쪽${okN.length ? '만' : '이'} 10위권 대비 낮게 나옵니다.` : dropped ? '상품을 보니 항목은 다 10위권 수준인데 순위만 내려가 있는 상태입니다.' : '상품을 보니 주요 항목은 10위권 수준으로 나옵니다.' });
+    if (ctx.vol && ctx.vol.total > 0) { const sl = ctx.lines.find(t => /지금이 검색이 많은|다음 달부터 검색이 늘어나는/.test(t));
+      script.push({ h: '시기', t: `'${kw}'가 한 달에 약 ${num(ctx.vol.total)}번 검색되는 키워드${sl ? `인데,\n${/지금이/.test(sl) ? '지금이 검색이 많은 시기' : '다음 달부터 검색이 늘어나는 시기'}라 지금 자리가 중요합니다.` : '입니다.'}` }); }
+    script.push({ h: '요청', t: '통화로 길게 말씀드리기보다, 지금 상태를 항목별로 정리해서 카톡으로 보내 드려도 될까요?\n보시고 판단하시면 됩니다.' }); }
+  const scriptText = script.map((x, i) => `${i + 1}. ${x.h}\n${x.t}`).join('\n\n');
   const tone = (r: number | null) => r == null ? '#98A2B3' : r <= 10 ? '#039855' : r <= PAGE1 ? '#4E5BA6' : r <= 70 ? '#B54708' : R;
   const daysLeft = (u: string) => Math.max(0, Math.ceil((new Date(u).getTime() - Date.now()) / 86400e3));
   const prod = me ?? was; const sub = { fontSize: 12.5, color: M } as const;
@@ -113,6 +128,10 @@ export default async function Page({ searchParams }: { searchParams: { mall?: st
     <Section title="통화 포인트" sub="숫자 규칙으로 자동 생성">
       {pts.length ? <ul style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 6, fontWeight: 600 }}>{pts.map((t, i) => <li key={i} style={/이력/.test(t) ? { color: R } : undefined}>{t}</li>)}</ul> : <Empty>이 키워드 기록에서 업체를 찾지 못했습니다.</Empty>}
     </Section>
+    {script.length > 0 && <Section title="콜 스크립트" sub="위 숫자로 자동 생성 · 상황에 맞게 고쳐 쓰세요" right={<CopyBtn text={scriptText} label="스크립트 복사" />}>
+      <div style={{ display: 'grid', gap: 12 }}>{script.map((x, i) => <div key={i}><div style={{ fontSize: 12.5, fontWeight: 700, color: M }}>{i + 1}. {x.h}</div><div style={{ whiteSpace: 'pre-wrap', marginTop: 2 }}>“{x.t}”</div></div>)}
+        {(won || rejected) && <div style={{ color: R, fontWeight: 700 }}>※ 통화 전 확인: {won ? '계약 이력이 있는 업체입니다' : '거절 이력이 있습니다'}</div>}</div>
+    </Section>}
     <Section title={`지금 상황 ('${kw}')`} sub={cur ? `${md(cur.day)} 조회${prev ? ` · ${md(prev.day)} 기록과 비교` : ' · 비교할 전날 기록 없음'}` : '아직 조회한 기록이 없습니다'}>
       {cur ? <div style={{ display: 'grid', gap: 10 }}>
         <div style={{ display: 'flex', gap: 14, alignItems: 'baseline', flexWrap: 'wrap' }}>
