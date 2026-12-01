@@ -1,6 +1,7 @@
 // 콜 리스트용 순위 수집 (1단계) — 키워드별 상위 100위를 지수 프로그램으로 하루 한 번 조회해 기록하고, 전날 기록과 비교해 하락 업체를 미리 뽑아 둔다.
 //   · 07:00 부터 5분마다 이어서 (cron tick). 켜기 전에는 아무것도 조회하지 않는다 (조회 1건마다 비용)
 //   · 콜 리스트(leads)·배분에는 아직 연결하지 않음 — 며칠 기존 방식과 비교한 뒤 연결
+import { isBigMall } from '@/lib/bigMalls';
 import { createClient } from '@supabase/supabase-js';
 import { search } from '@/lib/nsc';
 const admin = () => createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
@@ -45,7 +46,7 @@ async function saveDrops(sb: Sb, kw: string, day: string, now: Item[]): Promise<
   now.forEach(x => { if (x.p && !byPid.has(x.p)) byPid.set(x.p, x.r); if (x.m && !byMall.has(x.m)) byMall.set(x.m, x.r); });
   const seen = new Set<string>(); const rows: any[] = []; let page1 = 0, gone = 0;
   for (const x of prev.items as Item[]) {
-    if (!x.m || seen.has(x.m) || x.r > PAGE1) continue; seen.add(x.m); page1++;   // 몰별 최고 순위 한 건 · 몰 이름 없는 가격비교는 대상 아님
+    if (!x.m || isBigMall(x.m) || seen.has(x.m) || x.r > PAGE1) continue; seen.add(x.m); page1++;   // 몰별 최고 순위 한 건 · 몰 이름 없는 가격비교는 대상 아님
     const r = (x.p && byPid.get(x.p)) || byMall.get(x.m) || 0;
     if (!r) { gone++; if (maxNow >= 100) rows.push({ day, keyword: kw, mall: x.m, pid: x.p, url: x.u, title: x.t, rank_prev: x.r, rank_now: GONE, prev_day: prev.day }); continue; }   // 오늘 기록이 100위까지 안 담겼으면 '사라짐'은 믿지 않음
     if (r - x.r >= MIN_DROP) rows.push({ day, keyword: kw, mall: x.m, pid: x.p, url: x.u, title: x.t, rank_prev: x.r, rank_now: r, prev_day: prev.day });

@@ -7,6 +7,7 @@ import Client from './Client';
 import ClaimBtn from './ClaimBtn';
 import RecheckBtn from './RecheckBtn';
 import CallCell from './CallCell';
+import { isBigMall } from '@/lib/bigMalls';
 import BizBtn from './BizBtn';
 import KwList, { type Kw } from './KwList';
 export const dynamic = 'force-dynamic';
@@ -23,7 +24,7 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
   const { day } = kstNow(); const cfg = await leadRankCfg(sb);
   // 키워드 전부 (1,000줄씩) + 오늘 하락 건수
   const kwAll: any[] = []; for (let i = 0; i < 8; i++) { const { data } = await sb.from('lead_kw').select('*').order('keyword').range(i * 1000, i * 1000 + 999); kwAll.push(...(data ?? [])); if ((data ?? []).length < 1000) break; }
-  const { rows: dropAll, hasFn } = await dropsWithContacts(sb, day); const withPhone = dropAll.filter(d => d.phone).length;
+  const { rows: dropRaw, hasFn } = await dropsWithContacts(sb, day); const dropAll = dropRaw.filter(d => !isBigMall(d.mall));   // G마켓·11번가 같은 오픈마켓·대형몰은 영업 대상이 아니라 뺀다 const withPhone = dropAll.filter(d => d.phone).length;
   const dropBy: Record<string, number> = {}; dropAll.forEach(d => { dropBy[d.keyword] = (dropBy[d.keyword] ?? 0) + 1; });
   const act = kwAll.filter(k => k.active); const total = act.length; const doneK = act.filter(k => k.last_day === day); const done = doneK.length;
   const failK = act.filter(k => k.last_day !== day && k.try_day === day && k.fail > 0); const failed = failK.filter(k => k.fail >= MAX_FAIL).length; const left = Math.max(0, total - done - failed);
@@ -80,7 +81,7 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
   const scCell = (x: Item, out: boolean, key: 'c' | 's') => { const now = out ? undefined : sc.get(x.r)?.[key]; const was = pSc.get(x.p || (x.m ? 'm:' + x.m : 't:' + x.t))?.[key]; if (now == null) return '-';
     return was != null && now < was - 0.049 ? <span style={{ color: R, fontWeight: 700 }}>{f1(was)}→{f1(now)} ▼</span> : f1(now); };
   const phoneOf = new Map<string, string>(); look.forEach((v, k) => { if (v.phone) phoneOf.set(k, v.phone); }); selDrops.forEach(d => { if (d.phone) phoneOf.set(d.mall, d.phone); });
-  const selMalls = [...new Set(rows.map(x => x.m).filter(Boolean))]; const selPhone = selMalls.filter(m => phoneOf.has(m)).length;
+  const selMalls = [...new Set(rows.map(x => x.m).filter(m => m && !isBigMall(m)))]; const selPhone = selMalls.filter(m => phoneOf.has(m)).length;
   const tone = (r: number | null) => r == null ? '#98A2B3' : r <= 10 ? '#039855' : r <= PAGE1 ? '#4E5BA6' : r <= 70 ? '#B54708' : '#B42318';
   const card = (k: string, v: React.ReactNode, s: React.ReactNode, color = '#101828') => <div key={k} className="card" style={{ padding: '14px 16px' }}><div style={{ fontSize: 12.5, color: M, fontWeight: 600 }}>{k}</div><div className="num" style={{ fontSize: 26, fontWeight: 800, color, lineHeight: 1.25 }}>{v}</div><div style={{ fontSize: 12, color: M }}>{s}</div></div>;
   return <div style={{ display: 'grid', gap: 18 }}>
@@ -114,7 +115,7 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
               <span className="pill" style={{ background: '#FEF0C7', color: '#B54708' }}>{PAGE1}위 안에서 이탈 {gone.length}</span>
               <span className="pill" style={{ background: '#D1FADF', color: '#027A48' }}>상승 {rows.filter(x => x.was != null && x.was - x.r >= MIN_DROP).length}</span>
               <span className="pill">새로 들어옴 {prev ? rows.filter(x => x.was == null).length : '-'}</span>
-              <span className="pill" style={selMalls.length && selPhone / selMalls.length < LOW_COV ? { background: '#FEE4E2', color: '#B42318' } : { background: '#E0EAFF', color: '#3538CD' }}>전화 있음 {selPhone} / 몰 {selMalls.length} (가격비교 제외)</span>
+              <span className="pill" style={selMalls.length && selPhone / selMalls.length < LOW_COV ? { background: '#FEE4E2', color: '#B42318' } : { background: '#E0EAFF', color: '#3538CD' }}>전화 있음 {selPhone} / 몰 {selMalls.length} (가격비교·오픈마켓 제외)</span>
             </div> : <Empty>이 키워드는 아직 조회되지 않았습니다.</Empty>}
           </Section>
           {cur && <Section title="순위표" sub={`오늘 순위 순 · 날짜별 순위 (최근 ${snaps.length}일) · 화살표는 그 전 기록 대비 · 아래쪽은 ${PAGE1}위 안에 있다가 100위 밖으로 나간 곳`} flush>
@@ -125,12 +126,13 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
                 return <tr key={gi + x.p} style={{ ...(big ? { background: '#FFF5F4' } : {}), ...(x.m && calls.get(x.m)?.result === '거절' ? { opacity: .55 } : {}) }}>
                   <td style={{ position: 'sticky', left: 0, background: big ? '#FFF5F4' : '#fff', zIndex: 1, maxWidth: 380 }}>
                     <div style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.u ? <a href={x.u} target="_blank" rel="noreferrer">{x.t || '상품 열기'}</a> : x.t}</div>
-                    <div className="cell-sub">{x.m || '가격비교'}{x.m ? phoneOf.get(x.m) ? <span className="num" style={{ marginLeft: 8, fontWeight: 700, color: '#101828' }}>{phoneOf.get(x.m)}</span> : <span style={{ marginLeft: 8, color: R, fontWeight: 600 }}>전화 없음</span> : null}{x.m && look.get(x.m)?.biz ? <span style={{ marginLeft: 8 }}><BizBtn biz={look.get(x.m)!.biz} /></span> : null}{x.m ? <a href={`/shop-diag?kw=${encodeURIComponent(sel)}&mall=${encodeURIComponent(x.m)}`} target="_blank" style={{ marginLeft: 10 }}>진단 멘트</a> : null}{x.m ? <a href={`/lead-rank/store?kw=${encodeURIComponent(sel)}&mall=${encodeURIComponent(x.m)}`} target="_blank" style={{ marginLeft: 10, fontWeight: 700 }}>요약</a> : null}{x.m ? claims.has(x.m) ? claimTag(x.m) : <ClaimBtn keyword={sel} mall={x.m} phone={phoneOf.get(x.m) ?? ''} url={x.u || ''} note={`'${sel}' ${out ? '100위 밖으로 이탈' : x.r + '위'} (${md(cur.day)})`} /> : null}</div>
+                    {x.m && isBigMall(x.m) ? <div className="cell-sub">{x.m} <span style={{ marginLeft: 6, padding: '1px 7px', borderRadius: 999, border: '1px solid #D0D5DD', fontSize: 11.5 }}>오픈마켓 · 영업 대상 아님</span></div> : null}
+                    <div className="cell-sub" hidden={!!x.m && isBigMall(x.m)}>{x.m || '가격비교'}{x.m ? phoneOf.get(x.m) ? <span className="num" style={{ marginLeft: 8, fontWeight: 700, color: '#101828' }}>{phoneOf.get(x.m)}</span> : <span style={{ marginLeft: 8, color: R, fontWeight: 600 }}>전화 없음</span> : null}{x.m && look.get(x.m)?.biz ? <span style={{ marginLeft: 8 }}><BizBtn biz={look.get(x.m)!.biz} /></span> : null}{x.m ? <a href={`/shop-diag?kw=${encodeURIComponent(sel)}&mall=${encodeURIComponent(x.m)}`} target="_blank" style={{ marginLeft: 10 }}>진단 멘트</a> : null}{x.m ? <a href={`/lead-rank/store?kw=${encodeURIComponent(sel)}&mall=${encodeURIComponent(x.m)}`} target="_blank" style={{ marginLeft: 10, fontWeight: 700 }}>요약</a> : null}{x.m ? claims.has(x.m) ? claimTag(x.m) : <ClaimBtn keyword={sel} mall={x.m} phone={phoneOf.get(x.m) ?? ''} url={x.u || ''} note={`'${sel}' ${out ? '100위 밖으로 이탈' : x.r + '위'} (${md(cur.day)})`} /> : null}</div>
                   </td>
                   {nowItems && <td className="num" style={{ background: '#F5F8FF', whiteSpace: 'nowrap' }}>{nowCell(rs[0] ?? null, rankIn(nowItems, x), '밖')}</td>}
                   {rs.map((r, i) => { const older = rs[i + 1]; const dd = r != null && older != null ? older - r : null; const outNow = r == null && i < snaps.length && (i === 0 ? out : false);
                     return <td key={i} className="num" style={{ fontWeight: 800, color: tone(r), whiteSpace: 'nowrap' }}>{r ?? (outNow ? '밖' : '–')}{dd != null && dd !== 0 && <span style={{ color: dd > 0 ? G : R, fontSize: 11.5, marginLeft: 1 }}>{dd > 0 ? '↑' : '↓'}</span>}</td>; })}
-                  <td className="num">{x.v ? x.v.toLocaleString() : '-'}</td><td className="num" style={{ whiteSpace: 'nowrap' }}>{scCell(x, out, 'c')}</td><td className="num" style={{ whiteSpace: 'nowrap' }}>{scCell(x, out, 's')}</td><td>{x.m ? <CallCell keyword={sel} mall={x.m} me={meC} rec={calls.get(x.m)} /> : null}</td></tr>; })}
+                  <td className="num">{x.v ? x.v.toLocaleString() : '-'}</td><td className="num" style={{ whiteSpace: 'nowrap' }}>{scCell(x, out, 'c')}</td><td className="num" style={{ whiteSpace: 'nowrap' }}>{scCell(x, out, 's')}</td><td>{x.m && !isBigMall(x.m) ? <CallCell keyword={sel} mall={x.m} me={meC} rec={calls.get(x.m)} /> : null}</td></tr>; })}
             </tbody></table></div>
           </Section>}
         </>}
