@@ -27,9 +27,11 @@ export default async function Page({ searchParams }: { searchParams: { mall?: st
   const [{ data: snapsD }, look, claims, { data: up }, ctx] = await Promise.all([
     sb.from('lead_kw_snap').select('day,items,fetched_at').eq('keyword', kw).order('day', { ascending: false }).limit(8),
     mallLookup(sb, [mall]), claimsFor(sb, [mall]),
-    sb.from('lead_mall_contacts').select('company,rep,store_url').eq('mall', mall).limit(1),
+    sb.from('lead_mall_contacts').select('company,rep,store_url,biz_no').eq('mall', mall).limit(1),
     kwContext(kw, { cases: true }),
   ]);
+  const c0 = look.get(mall);
+  const biz: string = c0?.biz || String(((up ?? [])[0] as any)?.biz_no ?? '');
   const claim = claims.get(mall); if (claim && !boss && claim.user_id !== p.id) return <div style={{ display: 'grid', gap: 14 }}><PageHeader title="한 장 요약" /><div className="card"><Empty>다른 직원이 가져간 업체입니다.</Empty></div></div>;
   const snaps = (snapsD ?? []) as { day: string; items: Item[]; fetched_at: string }[]; const cur = snaps[0], prev = snaps[1];
   // 지금 순위 — 오늘 「지금 다시 조회」한 기록이 있으면 (0116 실행 전이면 없음)
@@ -116,7 +118,7 @@ export default async function Page({ searchParams }: { searchParams: { mall?: st
     <PageHeader title={mall} desc={`한 장 요약 · '${kw}' 기준 · 매일 수집한 기록으로 만듭니다 (새 조회 없음)`} />
     <div className="card" style={{ display: 'grid', gap: 8 }}>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-        {phone ? <b className="num" style={{ fontSize: 18 }}>☎ {phone}</b> : <b style={{ color: R }}>전화 없음</b>}{email && <span>✉ {email}</span>}{info?.rep && <span>대표 {info.rep}</span>}{info?.company && <span style={sub}>{info.company}</span>}
+        {phone ? <b className="num" style={{ fontSize: 18 }}>☎ {phone}</b> : <b style={{ color: R }}>전화 없음</b>}{email && <span>✉ {email}</span>}{info?.rep && <span>대표 {info.rep}</span>}{biz && <CopyBtn text={biz.replace(/\D/g, '')} label={`사업자 ${biz}`} />}{info?.company && <span style={sub}>{info.company}</span>}
         <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 6, alignItems: 'center' }}>
           {claim ? <span className="pill" style={{ background: '#E0EAFF', color: '#3538CD' }}>{claim.user_id === p.id ? '내 DB' : `${claim.user_name || '직원'} 가져감`}{claim.paid ? ' · 결제' : ` · ${daysLeft(claim.until)}일 남음`}</span>
             : <ClaimBtn keyword={kw} mall={mall} phone={phone} url={prod?.u || ''} note={me ? `'${kw}' ${me.r}위 (${md(cur?.day)})` : `'${kw}' 100위 밖 (${md(cur?.day)})`} />}

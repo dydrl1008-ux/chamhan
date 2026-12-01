@@ -105,13 +105,13 @@ async function cleanup(sb: Sb, day: string) {
 }
 export const kstNow = kst;
 
-export type DropRow = { keyword: string; mall: string; url: string; title: string; rank_prev: number; rank_now: number; prev_day: string; phone: string; email: string; src: string; lead_status: string; company: string; rep: string; store_url: string };
+export type DropRow = { keyword: string; mall: string; url: string; title: string; rank_prev: number; rank_now: number; prev_day: string; phone: string; email: string; src: string; lead_status: string; company: string; rep: string; store_url: string; biz_no: string };
 /** 그날 하락 업체 전부 + 이미 갖고 있는 연락처 (0111 lead_drop_contacts — 함수가 없으면 연락처 없이) */
 export async function dropsWithContacts(sb: Sb, day: string): Promise<{ rows: DropRow[]; hasFn: boolean }> {
   const all: any[] = []; for (let i = 0; i < 30; i++) { const { data } = await sb.from('lead_kw_drop').select('keyword,mall,url,title,rank_prev,rank_now,prev_day').eq('day', day).order('keyword').order('rank_prev').range(i * 1000, i * 1000 + 999); all.push(...(data ?? [])); if ((data ?? []).length < 1000) break; }
   const by = new Map<string, any>(); let hasFn = true;
   for (let i = 0; i < 30; i++) { const { data, error } = await sb.rpc('lead_drop_contacts', { p_day: day }).range(i * 1000, i * 1000 + 999); if (error) { hasFn = false; break; } (data ?? []).forEach((x: any) => by.set(x.mall, x)); if ((data ?? []).length < 1000) break; }
-  return { hasFn, rows: all.map(d => { const c = by.get(d.mall); return { ...d, phone: c?.phone ?? '', email: c?.email ?? '', src: c?.src ?? '', lead_status: c?.lead_status ?? '', company: c?.company ?? '', rep: c?.rep ?? '', store_url: c?.store_url ?? '' }; }) };
+  return { hasFn, rows: all.map(d => { const c = by.get(d.mall); return { ...d, phone: c?.phone ?? '', email: c?.email ?? '', src: c?.src ?? '', lead_status: c?.lead_status ?? '', company: c?.company ?? '', rep: c?.rep ?? '', store_url: c?.store_url ?? '', biz_no: c?.biz_no ?? '' }; }) };
 }
 export const LEAD_ST: Record<string, string> = { new: '콜 리스트 대기', assigned: '배분됨', called: '부재', interested: '관심', rejected: '거절', won: '계약', excluded: '제외' };
 
@@ -134,10 +134,10 @@ async function coverageOnce(sb: Sb, day: string): Promise<string> {
   return `cov ${r.phone}/${r.malls} low ${bad.length}`;
 }
 /** 몰 이름 목록 → 갖고 있는 연락처 (0113 lead_mall_lookup — 함수가 없으면 빈 값) */
-export async function mallLookup(sb: Sb, malls: string[]): Promise<Map<string, { phone: string; email: string; src: string }> & { err?: string }> {
-  const out: Map<string, { phone: string; email: string; src: string }> & { err?: string } = new Map(); const list = [...new Set(malls.filter(Boolean))]; if (!list.length) return out;
+export async function mallLookup(sb: Sb, malls: string[]): Promise<Map<string, { phone: string; email: string; src: string; biz: string }> & { err?: string }> {
+  const out: Map<string, { phone: string; email: string; src: string; biz: string }> & { err?: string } = new Map(); const list = [...new Set(malls.filter(Boolean))]; if (!list.length) return out;
   const { data, error } = await sb.rpc('lead_mall_lookup', { p_malls: list }); if (error) { out.err = error.message.slice(0, 120); return out; }   // 실패를 '전화 없음'으로 보이게 두지 않는다
-  (data ?? []).forEach((x: any) => out.set(x.mall, { phone: x.phone ?? '', email: x.email ?? '', src: x.src ?? '' })); return out;
+  (data ?? []).forEach((x: any) => out.set(x.mall, { phone: x.phone ?? '', email: x.email ?? '', src: x.src ?? '', biz: x.biz_no ?? '' })); return out;
 }
 
 export const CLAIM_DAYS = 7;   // 가져간 뒤 이 기간 안에 결제(계약)로 안 바뀌면 다시 풀린다
