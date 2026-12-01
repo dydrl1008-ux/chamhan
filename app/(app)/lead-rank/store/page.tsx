@@ -78,6 +78,9 @@ export default async function Page({ searchParams }: { searchParams: { mall?: st
   (lc ?? []).forEach((x: any) => hist.push({ at: x.created_at, who: nm.get(x.user_id) ?? '', what: LEAD_ST[x.status] ?? x.status, note: x.note ?? '', src: '콜 리스트' }));
   (kl ?? []).forEach((x: any) => hist.push({ at: x.created_at, who: nm.get(x.user_id) ?? '', what: x.result, note: x.memo ?? '', src: '키워드 콜' }));
   (kc ?? []).forEach((x: any) => { if (x.result && x.result_at) hist.push({ at: x.result_at, who: nm.get(x.claimed_by) ?? '', what: x.result, note: x.memo ?? '', src: '키워드 콜' }); });
+  { const { data: cl } = await sb.from('lead_call_logs').select('user_id,result,memo,created_at').eq('mall', mall).order('created_at', { ascending: false }).limit(10);   // 순위 수집 화면에서 남긴 결과 (0117 전이면 없음)
+    const ids2 = [...new Set((cl ?? []).map((x: any) => x.user_id).filter((u: any) => u && !nm.has(u)))]; if (ids2.length) { const { data: u2 } = await sb.from('profiles').select('id,name').in('id', ids2); (u2 ?? []).forEach((u: any) => nm.set(u.id, u.name)); }
+    (cl ?? []).forEach((x: any) => { if (x.result || x.memo) hist.push({ at: x.created_at, who: nm.get(x.user_id) ?? '', what: x.result || '메모', note: x.memo ?? '', src: '순위 수집' }); }); }
   hist.sort((a, b) => b.at.localeCompare(a.at)); const rejected = leadSt.includes('rejected') || hist.some(h => /거절/.test(h.what)); const won = leadSt.includes('won') || hist.some(h => /계약/.test(h.what));
   // 통화 포인트 — 숫자 규칙으로만
   const pts: string[] = [];

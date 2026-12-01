@@ -170,3 +170,13 @@ export function rankIn(items: Item[] | null | undefined, x: { p?: string; m?: st
   for (const y of items) { if (x.p && y.p === x.p) return y.r; if (x.m && y.m === x.m && (byM == null || y.r < byM)) byM = y.r; if (!x.m && x.t && !y.m && y.t === x.t && byT == null) byT = y.r; }
   return x.m ? byM : byT;
 }
+
+export const CALL_RESULTS = ['부재', '관심', '재연락', '거절', '계약'] as const;
+export type CallRec = { user_id: string | null; user_name: string; result: string; memo: string; result_at: string | null; prev: { who: string; result: string; memo: string; at: string }[] };
+/** 몰 이름 목록 → 통화 결과·메모 (0117 lead_calls_for — 함수가 없으면 빈 값) */
+export async function callsFor(sb: Sb, malls: string[]): Promise<Map<string, CallRec>> {
+  const out = new Map<string, CallRec>(); const list = [...new Set(malls.filter(Boolean))]; if (!list.length) return out;
+  for (let i = 0; i < list.length; i += 2000) { const { data, error } = await sb.rpc('lead_calls_for', { p_malls: list.slice(i, i + 2000) }); if (error) return out;
+    (data ?? []).forEach((x: any) => out.set(x.mall, { user_id: x.user_id, user_name: x.user_name ?? '', result: x.result ?? '', memo: x.memo ?? '', result_at: x.result_at, prev: Array.isArray(x.prev) ? x.prev : [] })); }
+  return out;
+}

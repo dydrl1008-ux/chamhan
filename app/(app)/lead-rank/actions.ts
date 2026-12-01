@@ -105,3 +105,13 @@ export async function recheckLeadKw(keyword: string): Promise<R> {
     revalidatePath('/lead-rank'); return { ok: true, msg: r.cached ? `${t} 조회 결과가 있어 그대로 보여 드립니다 (${RECHECK_MIN}분 안에는 다시 조회하지 않음)` : r.first ? `‘${keyword}’ 오늘 첫 조회 — ${r.n}개` : `‘${keyword}’ ${t} 기준으로 다시 조회했습니다 (${r.n}개)` }; }
   catch (e: any) { const m = String(e?.message ?? e); return { ok: false, msg: /빠른|too many|429/.test(m) ? '조회가 몰려 있습니다. 1분 뒤 다시 눌러 주세요' : m.slice(0, 160) }; }
 }
+
+/** 통화 결과·메모 저장 (전 직원) — 스토어 단위. 결과를 남긴 사람이 담당이 되고, 넘어가는 규칙은 키워드 콜 리스트와 같다 */
+export async function setLeadCall(v: { keyword: string; mall: string; result: string; memo: string }): Promise<R> {
+  const p = await getProfile(); if (!p || !p.is_active) return { ok: false, msg: '로그인 필요' };
+  const mall = String(v.mall ?? '').trim().slice(0, 120); if (!mall) return { ok: false, msg: '몰 이름이 없습니다' };
+  const { data, error } = await admin().rpc('lead_call_set', { p_user: p.id, p_mall: mall, p_keyword: String(v.keyword ?? '').trim().slice(0, 40), p_result: String(v.result ?? ''), p_memo: String(v.memo ?? '').trim().slice(0, 500), p_boss: p.role === 'admin' || p.role === 'head' });
+  if (error) return { ok: false, msg: /lead_call_set/.test(error.message) ? 'SQL 0117 을 먼저 실행해야 합니다 (총괄에게 알려 주세요)' : error.message };
+  const j = (data ?? {}) as any; if (!j.ok) return { ok: false, msg: j.msg || '저장하지 못했습니다' };
+  return { ok: true, msg: v.result ? `「${mall}」 ${v.result} 저장` : `「${mall}」 저장` };
+}
