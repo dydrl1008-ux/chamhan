@@ -6,6 +6,7 @@ import { mallLookup, claimsFor, rankIn, kstNow, LEAD_ST, PAGE1, MIN_DROP, type I
 import ClaimBtn from '../ClaimBtn';
 import RecheckBtn from '../RecheckBtn';
 import CopyBtn from '../CopyBtn';
+import BizBtn from '../BizBtn';
 import KwCtxCard from '@/components/KwCtxCard';
 import { kwContext } from '@/lib/kwContext';
 export const dynamic = 'force-dynamic';
@@ -118,7 +119,7 @@ export default async function Page({ searchParams }: { searchParams: { mall?: st
     <PageHeader title={mall} desc={`한 장 요약 · '${kw}' 기준 · 매일 수집한 기록으로 만듭니다 (새 조회 없음)`} />
     <div className="card" style={{ display: 'grid', gap: 8 }}>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-        {phone ? <b className="num" style={{ fontSize: 18 }}>☎ {phone}</b> : <b style={{ color: R }}>전화 없음</b>}{email && <span>✉ {email}</span>}{info?.rep && <span>대표 {info.rep}</span>}{biz && <CopyBtn text={biz.replace(/\D/g, '')} label={`사업자 ${biz}`} />}{info?.company && <span style={sub}>{info.company}</span>}
+        {phone ? <b className="num" style={{ fontSize: 18 }}>☎ {phone}</b> : <b style={{ color: R }}>전화 없음</b>}{email && <span>✉ {email}</span>}{info?.rep && <span>대표 {info.rep}</span>}{biz && <BizBtn biz={biz} />}{info?.company && <span style={sub}>{info.company}</span>}
         <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 6, alignItems: 'center' }}>
           {claim ? <span className="pill" style={{ background: '#E0EAFF', color: '#3538CD' }}>{claim.user_id === p.id ? '내 DB' : `${claim.user_name || '직원'} 가져감`}{claim.paid ? ' · 결제' : ` · ${daysLeft(claim.until)}일 남음`}</span>
             : <ClaimBtn keyword={kw} mall={mall} phone={phone} url={prod?.u || ''} note={me ? `'${kw}' ${me.r}위 (${md(cur?.day)})` : `'${kw}' 100위 밖 (${md(cur?.day)})`} />}
