@@ -48,9 +48,11 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
   }
   const selDrops = dropAll.filter(d => d.keyword === sel);
   // 날짜별 순위 (상품번호 우선, 없으면 몰 이름) — rank-ykad 처럼 상품 한 줄에 날짜가 옆으로
-  const idx = snaps.map(sn => { const byP = new Map<string, number>(), byM = new Map<string, number>(), byT = new Map<string, number>(); (sn.items as Item[]).forEach(x => { if (x.p && !byP.has(x.p)) byP.set(x.p, x.r); if (x.m && !byM.has(x.m)) byM.set(x.m, x.r); if (!x.m && x.t && !byT.has(x.t)) byT.set(x.t, x.r); }); return { byP, byM, byT }; });
-  // 가격비교(몰 이름 없음)는 번호(c+catalog 번호)로, 번호가 없던 예전 기록은 상품명으로 같은 줄을 찾는다
-  const rankAt = (x: Item, i: number): number | null => (x.p && idx[i].byP.get(x.p)) || (x.m ? idx[i].byM.get(x.m) : idx[i].byT.get(x.t)) || null;
+  const idx = snaps.map(sn => { const byP = new Map<string, number>(), byM = new Map<string, number>(), byT = new Map<string, number>(), byMT = new Map<string, number>(), cntM = new Map<string, number>();
+    (sn.items as Item[]).forEach(x => { if (x.p && !byP.has(x.p)) byP.set(x.p, x.r); if (x.m) { cntM.set(x.m, (cntM.get(x.m) ?? 0) + 1); if (!byM.has(x.m)) byM.set(x.m, x.r); const k = x.m + '|' + x.t; if (!byMT.has(k)) byMT.set(k, x.r); } if (!x.m && x.t && !byT.has(x.t)) byT.set(x.t, x.r); }); return { byP, byM, byT, byMT, cntM }; });
+  // 같은 줄 찾기 — 상품번호 → (같은 몰의) 상품명 → 그 몰 상품이 하나뿐일 때만 몰 이름. 가격비교(몰 이름 없음)는 상품명.
+  // 상품번호가 없는 몰(G마켓·옥션·자체몰 등)의 상품 여러 개가 몰의 최고 순위 하나로 똑같이 찍히던 것을 막는다
+  const rankAt = (x: Item, i: number): number | null => (x.p && idx[i].byP.get(x.p)) || (x.m ? idx[i].byMT.get(x.m + '|' + x.t) ?? (idx[i].cntM.get(x.m) === 1 ? idx[i].byM.get(x.m) : undefined) : idx[i].byT.get(x.t)) || null;
   const grid: Item[] = [...rows, ...gone];
   const look = sel && cur ? await mallLookup(sb, grid.map(x => x.m)) : new Map<string, { phone: string; email: string; src: string; biz: string }>();
   // 누가 들고 있는지 — 다른 직원이 가져간 업체는 숨긴다 (총괄·대표는 전부 보고, 본인 것은 표시만)
@@ -121,7 +123,8 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
           {cur && <Section title="순위표" sub={`오늘 순위 순 · 날짜별 순위 (최근 ${snaps.length}일) · 화살표는 그 전 기록 대비 · 아래쪽은 ${PAGE1}위 안에 있다가 100위 밖으로 나간 곳`} flush>
             {lookErr && <div style={{ padding: '10px 16px', color: R, fontWeight: 600 }}>연락처를 불러오지 못했습니다 — 아래 「전화 없음」은 실제로 없는 게 아닐 수 있습니다 ({lookErr})</div>}
             <div className="tbl-wrap" style={{ maxHeight: 780, overflow: 'auto' }}><table style={{ minWidth: 980 + snaps.length * 64 }}><thead><tr><th style={{ position: 'sticky', left: 0, background: '#F9FAFB', zIndex: 1, minWidth: 320 }}>상품 · 몰</th>{nowItems && <th className="num" style={{ width: 84, background: '#EEF4FF' }}>지금 {hm(nowAt)}</th>}{snaps.map(sn => <th key={sn.day} className="num" style={{ width: 64 }}>{md(sn.day)}</th>)}<th className="num">리뷰</th><th className="num">클릭 지수</th><th className="num">판매 지수</th><th style={{ minWidth: 250 }}>결과 · 메모</th></tr></thead><tbody>
-              {grid.map((x, gi) => { const rs = snaps.map((_, i) => rankAt(x, i)); const out = gi >= rows.length; const d0 = rs[0] != null && rs[1] != null ? rs[1]! - rs[0]! : null; const big = !!x.m && ((out) || (d0 != null && d0 <= -MIN_DROP && rs[1]! <= PAGE1));
+              {grid.map((x, gi) => { const o = gi >= rows.length; const r0 = o ? rankAt(x, 0) : x.r, r1 = snaps.length > 1 ? rankAt(x, 1) : null; const dd = r0 != null && r1 != null ? r1 - r0 : null;
+                return { x, gi, top: !!x.m && !isBigMall(x.m) && (o || (dd != null && dd <= -MIN_DROP && r1! <= PAGE1)), r1: r1 ?? 999 }; }).sort((a, b) => Number(b.top) - Number(a.top) || (a.top ? a.r1 - b.r1 : a.gi - b.gi)).map(({ x, gi }) => { const out = gi >= rows.length; const rs = snaps.map((_, i) => i === 0 && !out ? x.r : rankAt(x, i));   /* 오늘 칸은 그 줄 자기 순위 그대로 */ const d0 = rs[0] != null && rs[1] != null ? rs[1]! - rs[0]! : null; const big = !!x.m && ((out) || (d0 != null && d0 <= -MIN_DROP && rs[1]! <= PAGE1));
                 if (x.m && hidden(x.m)) return null;
                 return <tr key={gi + x.p} style={{ ...(big ? { background: '#FFF5F4' } : {}), ...(x.m && calls.get(x.m)?.result === '거절' ? { opacity: .55 } : {}) }}>
                   <td style={{ position: 'sticky', left: 0, background: big ? '#FFF5F4' : '#fff', zIndex: 1, maxWidth: 380 }}>

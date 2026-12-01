@@ -20,7 +20,7 @@ export async function leadRankCfg(sb: Sb = admin()) {
 export const setCfg = (sb: Sb, key: string, value: string) => sb.from('app_settings').upsert({ key, value, updated_at: new Date().toISOString() }, { onConflict: 'key' });
 
 /** 키워드 하나 조회 → 오늘 기록 저장 → 전날 기록과 비교해 하락 저장. 걸린 시간(ms) 반환 */
-const toItems = (products: any[]): Item[] => products.filter(p => p.rank > 0).map(p => ({ r: p.rank, p: pidOf(p.link) || (!p.mallName && p.nvmid ? 'c' + p.nvmid : ''), m: (p.mallName || '').trim(), u: (p.link || '').split('?')[0].slice(0, 300), t: (p.productTitle || '').slice(0, 80), v: p.reviewCount || 0, c: p.hitStarScore || 0, s: p.saleStarScore || 0, q: p.qualityStarScore || 0, k: p.keepCnt || 0, w: p.lowPrice || 0 })).sort((a, b) => a.r - b.r);
+const toItems = (products: any[]): Item[] => products.filter(p => p.rank > 0).map(p => ({ r: p.rank, p: pidOf(p.link) || (p.nvmid ? (p.mallName ? 'n' : 'c') + p.nvmid : ''), m: (p.mallName || '').trim(), u: (p.link || '').split('?')[0].slice(0, 300), t: (p.productTitle || '').slice(0, 80), v: p.reviewCount || 0, c: p.hitStarScore || 0, s: p.saleStarScore || 0, q: p.qualityStarScore || 0, k: p.keepCnt || 0, w: p.lowPrice || 0 })).sort((a, b) => a.r - b.r);
 
 export async function fetchOne(sb: Sb, kw: string, userId: string, day: string): Promise<{ ms: number; n: number; drops: number }> {
   const t0 = Date.now();
