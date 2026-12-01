@@ -56,12 +56,12 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
   const grid: Item[] = [...rows, ...gone];
   const look = sel && cur ? await mallLookup(sb, grid.map(x => x.m)) : new Map<string, { phone: string; email: string; src: string; biz: string }>();
   // 누가 들고 있는지 — 다른 직원이 가져간 업체는 숨긴다 (총괄·대표는 전부 보고, 본인 것은 표시만)
-  const allM = [...new Set([...grid.map(x => x.m), ...dropAll.map(d => d.mall)])];
-  const claims = await claimsFor(sb, allM);
-  const calls = await callsFor(sb, allM); const meC = { id: p.id, boss };
-  // 키워드별 미연락 — 오늘 하락 업체 중 전화가 있고, 아직 결과도 없고 아무도 가져가지 않은 곳
-  { const openBy: Record<string, number> = {}; const phoneOk = hasFn && dropAll.some(d => d.phone);   // 연락처 조회가 실패한 때에는 전화 조건을 빼고 센다 (전부 0 으로 나오지 않게)
-    dropAll.forEach(d => { if ((d.phone || !phoneOk) && !calls.get(d.mall)?.result && !claims.get(d.mall)) openBy[d.keyword] = (openBy[d.keyword] ?? 0) + 1; }); list.forEach(k => { k.open = openBy[k.keyword] ?? 0; }); }
+  const claims = await claimsFor(sb, sel ? grid.map(x => x.m) : dropAll.map(d => d.mall));
+  const calls = await callsFor(sb, sel ? grid.map(x => x.m) : dropAll.map(d => d.mall)); const meC = { id: p.id, boss };
+  // 키워드별 미연락 — 그 키워드 순위표의 전화 있는 몰 수에서, 이미 결과를 남겼거나 누가 가져간 몰 수를 뺀다 (0119 lead_kw_done)
+  { const doneBy = new Map<string, number>(); let okFn = true;
+    for (let i = 0; i < 8; i++) { const { data, error } = await sb.rpc('lead_kw_done', { p_day: day }).range(i * 1000, i * 1000 + 999); if (error) { okFn = false; break; } (data ?? []).forEach((x: any) => doneBy.set(x.keyword, x.done ?? 0)); if ((data ?? []).length < 1000) break; }
+    list.forEach(k => { k.open = okFn && k.malls > 0 ? Math.max(0, k.phone - (doneBy.get(k.keyword) ?? 0)) : -1; }); }
   // 하락 업체 순서 — 영업사원은 사람마다 다른 순서(그날 하루는 고정)로 섞어 같은 업체에 몰리지 않게 한다. 총괄·대표는 순위 높던 순
   const hash = (t: string) => { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
   const dropOrder = (a: any, b: any) => boss ? a.rank_prev - b.rank_prev : hash(p.id + day + a.keyword + a.mall) - hash(p.id + day + b.keyword + b.mall);
