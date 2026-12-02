@@ -84,27 +84,42 @@ export async function mdUpdate(id: number, patch: { status?: string; grade?: str
   const { data, error: e2 } = await sb.from('meta_leads').update(up).eq('id', id).select(COLS).single(); if (e2) return { ok: false, msg: needSql(e2.message) };
   return { ok: true, msg: '저장됨', row: data as MetaLead };
 }
-export type MetaContact = { id: number; lead_id: number; at: string; way: string; result: string; note: string; by: string };
+export type MetaContact = { id: number; lead_id: number; at: string; way: string; result: string; note: string; by: string; imgs: string[] };   // imgs: 카톡 캡처 — 1시간 동안만 열리는 주소
+const IMG_RE = /^\d+\/[a-z0-9]+_[a-z0-9]+\.jpg$/; const IMG_MAX = 8;
+const signImgs = async (sb: ReturnType<typeof supabaseAdmin>, paths: string[]): Promise<string[]> => { const ps = (paths ?? []).filter(x => IMG_RE.test(x)); if (!ps.length) return []; const { data } = await sb.storage.from('meta-chat').createSignedUrls(ps, 3600); return (data ?? []).map(d => d.signedUrl).filter(Boolean) as string[]; };
+/** 카톡 캡처 올릴 주소 발급 — 이미지는 워크허브를 거치지 않고 저장소로 바로 올라간다 */
+export async function mcSign(leadId: number, n: number): Promise<R<{ ups: { url: string; path: string }[] }>> {
+  const x = await who(); if (!x) return { ok: false, msg: '권한 없음' }; const sb = supabaseAdmin();
+  const { data: lead } = await sb.from('meta_leads').select('owner_id').eq('id', leadId).maybeSingle(); if (!lead || (!x.lead && lead.owner_id !== x.me.id)) return { ok: false, msg: '본인에게 배정된 DB 만 기록할 수 있습니다' };
+  const ups: { url: string; path: string }[] = [];
+  for (let i = 0; i < Math.min(IMG_MAX, Math.max(1, Number(n) || 1)); i++) { const path = `${Number(leadId)}/${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}.jpg`; const { data, error } = await sb.storage.from('meta-chat').createSignedUploadUrl(path);
+    if (error || !data?.signedUrl) return { ok: false, msg: /bucket/i.test(error?.message ?? '') ? 'SQL 0121 을 먼저 실행해야 이미지를 올릴 수 있습니다 (총괄에게 알려 주세요)' : (error?.message ?? '업로드 주소 발급 실패') }; ups.push({ url: data.signedUrl, path }); }
+  return { ok: true, msg: '', ups };
+}
 /** 연락 기록 보기 */
 export async function mcList(leadId: number): Promise<R<{ rows: MetaContact[] }>> {
   const x = await who(); if (!x) return { ok: false, msg: '권한 없음' }; const sb = supabaseAdmin();
   const { data: lead } = await sb.from('meta_leads').select('owner_id').eq('id', leadId).maybeSingle(); if (!lead || (!x.lead && lead.owner_id !== x.me.id)) return { ok: false, msg: '권한 없음' };
-  const { data, error } = await sb.from('meta_contacts').select('id,lead_id,user_id,at,way,result,note').eq('lead_id', leadId).order('id'); if (error) return { ok: false, msg: needSql(error.message) };
+  let { data, error }: { data: any[] | null; error: any } = await sb.from('meta_contacts').select('id,lead_id,user_id,at,way,result,note,imgs').eq('lead_id', leadId).order('id');
+  if (error && /imgs/.test(error.message)) ({ data, error } = await sb.from('meta_contacts').select('id,lead_id,user_id,at,way,result,note').eq('lead_id', leadId).order('id'));   // SQL 0121 실행 전
+  if (error) return { ok: false, msg: needSql(error.message) };
+  const all = (data ?? []).flatMap((c: any) => (c.imgs ?? []) as string[]).filter((v: string) => IMG_RE.test(v)); const urlOf = new Map<string, string>();
+  if (all.length) { const { data: sg } = await sb.storage.from('meta-chat').createSignedUrls(all, 3600); (sg ?? []).forEach((d, i) => { if (d.signedUrl) urlOf.set(all[i], d.signedUrl); }); }
   const ids = [...new Set((data ?? []).map(c => c.user_id).filter(Boolean))]; const { data: ppl } = ids.length ? await sb.from('profiles').select('id,name').in('id', ids) : { data: [] as any[] }; const nm = new Map((ppl ?? []).map((p: any) => [p.id, p.name]));
-  return { ok: true, msg: '', rows: (data ?? []).map((c: any) => ({ id: c.id, lead_id: c.lead_id, at: c.at, way: c.way, result: c.result, note: c.note, by: nm.get(c.user_id) ?? '' })) };
+  return { ok: true, msg: '', rows: (data ?? []).map((c: any) => ({ id: c.id, lead_id: c.lead_id, at: c.at, way: c.way, result: c.result, note: c.note, by: nm.get(c.user_id) ?? '', imgs: ((c.imgs ?? []) as string[]).map(v => urlOf.get(v)).filter(Boolean) as string[] })) };
 }
 /** 연락 기록 남기기 — 덮어쓰지 않고 쌓인다. 부재면 상태가 부재로, 통화가 되면 상담중으로 (이미 그 뒤 단계면 그대로). 다음 연락 일시도 같이 정할 수 있다 */
-export async function mcAdd(leadId: number, p: { way: string; result: string; note: string; next_on?: string | null; alarm_time?: string }): Promise<R<{ row: MetaLead; contact: MetaContact }>> {
+export async function mcAdd(leadId: number, p: { way: string; result: string; note: string; next_on?: string | null; alarm_time?: string; imgs?: string[] }): Promise<R<{ row: MetaLead; contact: MetaContact }>> {
   const x = await who(); if (!x) return { ok: false, msg: '권한 없음' }; const sb = supabaseAdmin();
   const { data: cur, error } = await sb.from('meta_leads').select('owner_id,status,first_contact_at,contacts').eq('id', leadId).maybeSingle(); if (error) return { ok: false, msg: needSql(error.message) }; if (!cur) return { ok: false, msg: '없는 DB' };
   if (!x.lead && cur.owner_id !== x.me.id) return { ok: false, msg: '본인에게 배정된 DB 만 기록할 수 있습니다' };
-  const way = META_WAYS.includes(p.way) ? p.way : '전화'; const result = s(p.result, 20); const note = s(p.note, 2000); if (!result && !note) return { ok: false, msg: '결과나 내용을 적어 주세요' };
-  const { data: c, error: e1 } = await sb.from('meta_contacts').insert({ lead_id: leadId, user_id: x.me.id, way, result, note }).select('id,lead_id,at,way,result,note').single(); if (e1) return { ok: false, msg: needSql(e1.message) };
-  const now = new Date().toISOString(); const up: Record<string, unknown> = { contacts: Number(cur.contacts ?? 0) + 1, last_contact_at: now, memo: [result, note].filter(Boolean).join(' · ').slice(0, 2000), updated_at: now }; if (!cur.first_contact_at) up.first_contact_at = now;
+  const way = META_WAYS.includes(p.way) ? p.way : '전화'; const result = s(p.result, 20); const note = s(p.note, 8000); const imgs = (p.imgs ?? []).filter(v => IMG_RE.test(v) && v.startsWith(`${Number(leadId)}/`)).slice(0, IMG_MAX); if (!result && !note && !imgs.length) return { ok: false, msg: '결과나 내용을 적어 주세요' };
+  const { data: c, error: e1 } = await sb.from('meta_contacts').insert({ lead_id: leadId, user_id: x.me.id, way, result, note, ...(imgs.length ? { imgs } : {}) }).select('id,lead_id,at,way,result,note').single(); if (e1) return { ok: false, msg: /imgs/.test(e1.message) ? 'SQL 0121 을 먼저 실행해야 이미지를 붙일 수 있습니다 (총괄에게 알려 주세요)' : needSql(e1.message) };
+  const now = new Date().toISOString(); const up: Record<string, unknown> = { contacts: Number(cur.contacts ?? 0) + 1, last_contact_at: now, memo: [result, note || (imgs.length ? `(카톡 캡처 ${imgs.length}장)` : '')].filter(Boolean).join(' · ').slice(0, 2000), updated_at: now }; if (!cur.first_contact_at) up.first_contact_at = now;
   if (result === '부재' && cur.status === '미연락') up.status = '부재'; else if (result && result !== '부재' && (cur.status === '미연락' || cur.status === '부재')) up.status = result === '거절' ? '종료' : '상담중';
   if (p.next_on !== undefined) { up.next_on = day(p.next_on); up.alarm_time = up.next_on && /^\d{2}:\d{2}$/.test(s(p.alarm_time, 5)) ? s(p.alarm_time, 5) : ''; up.alarm_sent_on = null; }
   const { data: row, error: e2 } = await sb.from('meta_leads').update(up).eq('id', leadId).select(COLS).single(); if (e2) return { ok: false, msg: needSql(e2.message) };
-  return { ok: true, msg: `${up.contacts}차 연락 기록`, row: row as MetaLead, contact: { ...(c as any), by: x.me.name } };
+  return { ok: true, msg: `${up.contacts}차 연락 기록`, row: row as MetaLead, contact: { ...(c as any), by: x.me.name, imgs: await signImgs(sb, imgs) } };
 }
 /** 메타 DB 는 지우지 않는다 (효율 집계가 나중에 달라지지 않게). 잘못 들어온 건은 상태를 「허수」 · 「중복」으로 */
 export async function mdDelete(_ids: number[]): Promise<R> { return { ok: false, msg: '메타 DB 는 삭제할 수 없습니다 — 허수 · 중복으로 표시해 주세요' }; }
