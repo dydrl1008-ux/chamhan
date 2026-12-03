@@ -133,3 +133,19 @@ export async function kwTalks(keywordIn: string, userId: string, honor?: string,
   }
   return { keyword, fetched_at: r.fetched_at, cached: r.cached, total: ps.length, base: b, common: kwCommonTalk(keyword, ps, honor, demand), rows };
 }
+
+/** 키워드 분석 리포트용 요약 — 전부 조회된 100개에서 센 값 (추정·AI 없음). 12/03 */
+export type KwBand = { name: string; note: string; n: number; score: number; click: number; sale: number; review: number; keep: number; price: number };
+export type KwTop = { rank: number; delta: number; title: string; mall: string; kind: string; open: string; price: number; review: number; keep: number; buy: number; click: number; sale: number; quality: number; score: number };
+export type KwRep = { keyword: string; fetched_at: string; total: number; cat: number; top10cat: number; priceMed: number; priceLo: number; priceHi: number; reviewMed: number; reviewTop10: number; bands: KwBand[]; top: KwTop[] };
+export async function kwReport(keywordIn: string, userId: string): Promise<KwRep | null> {
+  const keyword = String(keywordIn ?? '').trim(); if (!keyword) return null;
+  const r = await search(keyword, userId); const ps = r.products.filter(p => p.rank > 0).sort((a, b) => a.rank - b.rank); if (!ps.length) return null;
+  const band = (name: string, lo: number, hi: number): KwBand | null => { const g = ps.filter(p => p.rank >= lo && p.rank <= hi); if (g.length < 3) return null;
+    return { name, note: `${lo}~${hi}위 ${g.length}개 기준`, n: g.length, score: Math.round(med(g.map(p => Number(p.종합점수 ?? 0))) * 10) / 10, click: med(g.map(p => p.hitStarScore)), sale: med(g.map(p => p.saleStarScore)), review: Math.round(med(g.map(p => p.reviewCount))), keep: Math.round(med(g.map(p => p.keepCnt))), price: Math.round(med(g.map(p => p.lowPrice))) }; };
+  const prices = ps.map(p => p.lowPrice).filter(v => v > 0).sort((a, b) => a - b); const q = (f: number) => prices.length ? prices[Math.min(prices.length - 1, Math.floor(prices.length * f))] : 0;
+  const t10 = ps.slice(0, 10);
+  return { keyword, fetched_at: r.fetched_at, total: ps.length, cat: ps.filter(isCatalog).length, top10cat: t10.filter(isCatalog).length, priceMed: Math.round(med(prices)), priceLo: q(0.25), priceHi: q(0.75), reviewMed: Math.round(med(ps.map(p => p.reviewCount))), reviewTop10: Math.round(med(t10.map(p => p.reviewCount))),
+    bands: [band('10위권 기준선', 8, 12), band('30위권 기준선', 26, 34), band('100위권 기준선', 91, 100)].filter(Boolean) as KwBand[],
+    top: t10.map(p => ({ rank: p.rank, delta: Number(p.rank_delta ?? 0) || 0, title: p.productTitle, mall: p.mallName, kind: isCatalog(p) ? '가격비교' : '스토어', open: String(p.openDate ?? '').slice(0, 10), price: p.lowPrice, review: p.reviewCount, keep: p.keepCnt, buy: Number(p.purchaseCnt ?? 0) || 0, click: p.hitStarScore, sale: p.saleStarScore, quality: p.qualityStarScore, score: Math.round(Number(p.종합점수 ?? 0) * 10) / 10 })) };
+}

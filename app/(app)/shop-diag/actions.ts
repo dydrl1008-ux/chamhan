@@ -1,7 +1,7 @@
 'use server';
 import { getProfile } from '@/lib/auth/session';
 import { supabaseAdmin } from '@/lib/supabase/admin';
-import { runDiag, kwTalks, type Diag } from '@/lib/shopDiag';
+import { runDiag, kwTalks, kwReport, type Diag, type KwRep } from '@/lib/shopDiag';
 import { kwContext, type KwCtx } from '@/lib/kwContext';
 type R<T = {}> = ({ ok: true; msg: string } & T) | { ok: false; msg: string };
 export type Prices = { shop: number; place: number };
@@ -9,11 +9,12 @@ const DEF: Prices = { shop: 35000, place: 40000 };
 const KEY = 'shop_diag_prices';
 async function prices(): Promise<Prices> { const { data } = await supabaseAdmin().from('app_settings').select('value').eq('key', KEY).maybeSingle(); try { const j = JSON.parse(String(data?.value ?? '')); return { shop: Number(j.shop) || DEF.shop, place: Number(j.place) || DEF.place }; } catch { return DEF; } }
 
-export async function sdRun(v: { url: string; keywords: string; name: string; honor: string }): Promise<R<{ diag: Diag; ctx: KwCtx | null }>> {
+export async function sdRun(v: { url: string; keywords: string; name: string; honor: string }): Promise<R<{ diag: Diag; ctx: KwCtx | null; rep: KwRep | null }>> {
   const me = await getProfile(); if (!me || !me.is_active) return { ok: false, msg: '로그인 필요' };
   try { const diag = await runDiag({ url: v.url, keywords: String(v.keywords ?? '').split(/[,\n]+/), name: v.name, honor: v.honor }, me.id);
     let ctx: KwCtx | null = null; try { const k = (diag.rows.find(r => !r.err) ?? diag.rows[0])?.keyword; if (k) ctx = await kwContext(k, { cases: true }); } catch { /* 참고 정보 실패는 진단에 영향 없음 */ }
-    return { ok: true, msg: `진단 완료${diag.lookups ? ` · 새 조회 ${diag.lookups}회` : ' · 캐시 사용'}`, diag, ctx }; }
+    let rep: KwRep | null = null; try { const k = (diag.rows.find(r => !r.err) ?? diag.rows[0])?.keyword; if (k) rep = await kwReport(k, me.id); } catch { /* 리포트 이미지용 — 실패해도 진단은 그대로 (방금 조회한 키워드라 저장된 결과를 쓴다) */ }
+    return { ok: true, msg: `진단 완료${diag.lookups ? ` · 새 조회 ${diag.lookups}회` : ' · 캐시 사용'}`, diag, ctx, rep }; }
   catch (e: any) { return { ok: false, msg: String(e?.message ?? e).slice(0, 200) }; }
 }
 export async function sdPrices(): Promise<Prices> { const me = await getProfile(); if (!me) return DEF; return prices(); }

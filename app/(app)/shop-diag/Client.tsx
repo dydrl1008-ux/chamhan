@@ -4,6 +4,8 @@ import { notify } from '@/components/Toast';
 import type { Diag, Item, Base } from '@/lib/shopDiag';
 import { sdRun, sdSavePrices, type Prices } from './actions';
 import KwCtxCard from '@/components/KwCtxCard';
+import DiagReport from '@/components/DiagReport';
+import type { KwRep } from '@/lib/shopDiag';
 import type { KwCtx } from '@/lib/kwContext';
 const won = (n: number) => Math.round(n).toLocaleString('ko-KR'); const f1 = (n: number) => (Math.round(n * 10) / 10).toFixed(1);
 const color = (s: number) => s >= 83 ? '#067647' : s >= 66 ? '#1570EF' : s >= 50 ? '#475467' : s >= 33 ? '#B54708' : '#B42318';
@@ -24,9 +26,9 @@ function Compare({ s, b }: { s: Item; b: Base }) {
 }
 export default function Client({ prices0, boss }: { prices0: Prices; boss: boolean }) {
   const [f, setF] = useState({ url: '', keywords: '', name: '', honor: '대표님' }); const [busy, setBusy] = useState(false); const [d, setD] = useState<Diag | null>(null); const [err, setErr] = useState('');
-  const [talk, setTalk] = useState(''); const [ctx, setCtx] = useState<KwCtx | null>(null); const [pr, setPr] = useState(prices0);
+  const [talk, setTalk] = useState(''); const [ctx, setCtx] = useState<KwCtx | null>(null); const [pr, setPr] = useState(prices0); const [rep, setRep] = useState<KwRep | null>(null);
   const [q, setQ] = useState({ goal: '5위 이내', qty: '', days: '10', place: '', placeOn: false });
-  const run = async () => { if (busy) return; setBusy(true); setErr(''); try { const r = await sdRun(f); if (!r.ok) { setErr(r.msg); notify(r.msg, 'bad'); return; } setD(r.diag); setCtx(r.ctx); setTalk(r.diag.talk + (r.ctx?.lines.length ? `\n\n■ '${r.ctx.keyword}' 검색 수요\n` + r.ctx.lines.map(t => '· ' + t).join('\n') : '')); notify(r.msg, 'ok'); } catch (e: any) { setErr('오류: ' + String(e?.message ?? e).slice(0, 100)); } finally { setBusy(false); } };
+  const run = async () => { if (busy) return; setBusy(true); setErr(''); try { const r = await sdRun(f); if (!r.ok) { setErr(r.msg); notify(r.msg, 'bad'); return; } setD(r.diag); setCtx(r.ctx); setRep(r.rep); setTalk(r.diag.talk + (r.ctx?.lines.length ? `\n\n■ '${r.ctx.keyword}' 검색 수요\n` + r.ctx.lines.map(t => '· ' + t).join('\n') : '')); notify(r.msg, 'ok'); } catch (e: any) { setErr('오류: ' + String(e?.message ?? e).slice(0, 100)); } finally { setBusy(false); } };
   const main = d?.rows.find(r => !r.err) ?? null; const sc = d?.scores;
   const qty = Math.max(0, Math.round(Number(q.qty) || 0)); const pl = Math.max(0, Math.round(Number(q.place) || 0)); const shopAmt = qty * pr.shop; const placeAmt = q.placeOn ? Math.round(pl / 100 * pr.place) : 0; const sum = shopAmt + placeAmt;
   const quote = !d || !main ? '' : [`${f.honor.trim() || '대표님'}, 견적 정리해 드립니다.`, '',
@@ -78,6 +80,7 @@ export default function Client({ prices0, boss }: { prices0: Prices; boss: boole
           {main.first && <div style={{ fontSize: 13 }}>1위 <b>{main.first.title.slice(0, 40)}</b><div className="cell-sub">{main.first.mall || '가격비교'} · 리뷰 {won(main.first.review)} · 찜 {won(main.first.keep)} · 클릭 {f1(main.first.click)} · 판매 {f1(main.first.sale)} · {won(main.first.price)}원</div></div>}
           {main.same.length ? <div style={{ display: 'grid', gap: 3, fontSize: 13 }}><span className="cell-sub">'{main.keyword}'에 올라온 같은 스토어 상품</span>{main.same.map(s => <div key={s.rank}><b>{s.rank}위</b> {s.title.slice(0, 44)}</div>)}</div> : <span className="cell-sub">같은 키워드에 올라온 같은 스토어 상품이 없습니다</span>}
         </div></div>}
+      <DiagReport d={d} ctx={ctx} rep={rep} />
       <div className="card" style={{ display: 'grid', gap: 8 }}>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}><b>카톡 문구</b><button type="button" className="btn ghost xs" onClick={() => copy(talk)}>복사</button><span className="help">고쳐서 보내도 됩니다. 길면 카톡에서 접히니 ■ 단위로 나눠 보내세요</span></div>
         <textarea value={talk} onChange={e => setTalk(e.target.value)} rows={Math.min(22, Math.max(8, talk.split('\n').length + 1))} style={{ fontSize: 13.5, lineHeight: 1.6 }} />
