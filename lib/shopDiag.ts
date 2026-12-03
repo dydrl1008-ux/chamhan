@@ -18,8 +18,9 @@ const isCatalog = (p: Product) => p.상품유형 === '가격비교' || (!p.mallN
 const match = (p: Product, t: Target) => t.kind === 'catalog' ? isCatalog(p) && String(p.nvmid ?? '') === t.no : !isCatalog(p) && new RegExp(`/products/${t.no}(\\D|$)`).test(p.link ?? '');
 const item = (p: Product, withRank = true): Item => ({ rank: withRank ? p.rank : null, title: p.productTitle, mall: p.mallName, link: p.link, price: p.lowPrice, review: p.reviewCount, keep: p.keepCnt, click: p.hitStarScore, sale: p.saleStarScore, quality: p.qualityStarScore, score: Number(p.종합점수 ?? 0), kind: isCatalog(p) ? '가격비교' : '단일' });
 const med = (a: number[]) => { const s = a.filter(Number.isFinite).sort((x, y) => x - y); if (!s.length) return 0; const m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-/** 10위권 기준선 = 8~12위 중앙값 (상품이 적으면 있는 만큼) */
-function baseline(ps: Product[]): Base | null {
+/** 10위권 기준선 = 8~12위 중앙값 (상품이 적으면 있는 만큼). skip: 진단 대상 상품 — 자기 자신이 기준에 섞이면 8~12위일 때 "내 값 = 기준 값"이 되어 버린다 (12/03) */
+function baseline(all: Product[], skip?: Product | null): Base | null {
+  const ps = skip ? all.filter(p => p !== skip) : all;
   let g = ps.filter(p => p.rank >= 8 && p.rank <= 12); if (g.length < 3) g = ps.slice(0, Math.min(10, ps.length)); if (!g.length) return null;
   return { n: g.length, click: med(g.map(p => p.hitStarScore)), sale: med(g.map(p => p.saleStarScore)), quality: med(g.map(p => p.qualityStarScore)), review: Math.round(med(g.map(p => p.reviewCount))), keep: Math.round(med(g.map(p => p.keepCnt))), price: Math.round(med(g.map(p => p.lowPrice))), score: med(g.map(p => Number(p.종합점수 ?? 0))) };
 }
@@ -42,7 +43,7 @@ export async function runDiag(input: { url: string; keywords: string[]; name?: s
     try {
       const r = await search(keyword, userId); if (!r.cached) lookups++;
       const hit = r.products.find(p => match(p, target)) ?? null; const mall = hit?.mallName ?? '';
-      return { keyword, total: r.products.length, rank: hit ? hit.rank : null, mine: hit ? item(hit) : null, base: baseline(r.products), first: r.products[0] ? item(r.products[0]) : null,
+      return { keyword, total: r.products.length, rank: hit ? hit.rank : null, mine: hit ? item(hit) : null, base: baseline(r.products, hit), first: r.products[0] ? item(r.products[0]) : null,
         same: mall ? r.products.filter(p => p.mallName === mall && p !== hit).map(p => ({ rank: p.rank, title: p.productTitle })).slice(0, 12) : [], fetched_at: r.fetched_at };
     } catch (e: any) { return { keyword, total: 0, rank: null, mine: null, base: null, first: null, same: [], fetched_at: '', err: String(e?.message ?? e).slice(0, 120) }; }
   }));
@@ -124,9 +125,10 @@ export async function kwTalks(keywordIn: string, userId: string, honor?: string,
   const seen = new Set<string>(); const rows: KwTalk[] = [];
   for (const p of ps) {
     if (isCatalog(p) || !p.mallName || seen.has(p.mallName)) continue; seen.add(p.mallName);   // 업체별 가장 높은 순위 상품 한 건
+    const bp = baseline(ps, p);   // 이 업체 상품을 뺀 기준
     const me = item(p); const same = ps.filter(x => x.mallName === p.mallName && x !== p).map(x => ({ rank: x.rank, title: x.productTitle }));
-    const main: KwRow = { keyword, total: ps.length, rank: p.rank, mine: me, base: b, first: ps[0] ? item(ps[0]) : null, same, fetched_at: r.fetched_at };
-    const gaps: string[] = []; if (b) { if (me.click < b.click) gaps.push('클릭'); if (me.sale < b.sale) gaps.push('판매'); if (me.review < b.review) gaps.push('리뷰'); if (me.keep < b.keep) gaps.push('찜'); if (b.price > 0 && me.price > b.price * 1.15) gaps.push('가격'); }
+    const main: KwRow = { keyword, total: ps.length, rank: p.rank, mine: me, base: bp, first: ps[0] ? item(ps[0]) : null, same, fetched_at: r.fetched_at };
+    const gaps: string[] = []; if (bp) { const b = bp; if (me.click < b.click) gaps.push('클릭'); if (me.sale < b.sale) gaps.push('판매'); if (me.review < b.review) gaps.push('리뷰'); if (me.keep < b.keep) gaps.push('찜'); if (b.price > 0 && me.price > b.price * 1.15) gaps.push('가격'); }
     rows.push({ rank: p.rank, mall: p.mallName, title: p.productTitle, link: (p.link || '').split('?')[0], gaps, count: same.length + 1, talk: talkText({ honor, main, self: me, title: p.productTitle }) });
   }
   return { keyword, fetched_at: r.fetched_at, cached: r.cached, total: ps.length, base: b, common: kwCommonTalk(keyword, ps, honor, demand), rows };
