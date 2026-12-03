@@ -102,7 +102,7 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
   const card = (k: string, v: React.ReactNode, s: React.ReactNode, color = '#101828') => <div key={k} className="card" style={{ padding: '14px 16px' }}><div style={{ fontSize: 12.5, color: M, fontWeight: 600 }}>{k}</div><div className="num" style={{ fontSize: 26, fontWeight: 800, color, lineHeight: 1.25 }}>{v}</div><div style={{ fontSize: 12, color: M }}>{s}</div></div>;
   return <div style={{ display: 'grid', gap: 18 }}>
     <PageHeader title="콜 리스트 순위 수집" badge={<span className="pill">1단계 · 시험</span>}
-      desc={`키워드별 상위 100위를 하루 한 번 조회해 전날과 비교합니다 · ${START_HM}~${END_HM} 사이 5분마다 이어서 조회 · 전날보다 내려간 업체 중 010 번호 있는 곳은 평일 10:00 오늘의 콜 리스트로 배분됩니다`}
+      desc={`키워드별 상위 100위를 하루 한 번 조회해 전날과 비교합니다 · ${START_HM}~${END_HM} 사이 5분마다 이어서 조회 · 전날보다 내려간 업체 중 010 번호 있는 곳은 평일 10:00(추가 12:30) 오늘의 콜 리스트로 배분됩니다`}
       help={<>「내 DB로 가져가기」를 누르면 내 DB에 담기고 {CLAIM_DAYS}일 동안 다른 직원 화면에서 빠집니다. 그 안에 결제로 바꾸지 않으면 다시 풀립니다. 조회 1건마다 비용이 발생합니다. 하락 기준: {PAGE1}위 안에 있던 몰이 {MIN_DROP}위 이상 밀렸거나 100위 밖으로 나간 경우. 몰 이름이 없는 가격비교 상품은 기록만 하고 하락 대상에는 넣지 않습니다. 「너무 빠른 조회」가 나오면 잠깐 쉬었다가 그 키워드를 뒤에서 다시 조회합니다.</>} />
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
       {card('오늘 조회', <>{done.toLocaleString()}<span style={{ fontSize: 14, color: M, fontWeight: 600 }}> / {total.toLocaleString()}</span></>, times.length ? `${hm(times[0])} ~ ${hm(times[times.length - 1])}` : '아직 없음', B)}

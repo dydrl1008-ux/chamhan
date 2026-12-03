@@ -59,10 +59,14 @@ export default async function CallsPage({ searchParams }: { searchParams: { u?: 
   // 팀장이 팀원 리스트를 볼 때: 콜 리스트 표는 '본인 배정분 또는 총괄'만 읽히게 막혀 있어 팀장에겐 빈 화면이었음 → 팀원(위에서 같은 팀으로 확인된 사람)일 때만 서버 권한으로 읽는다
   const rd = mgr && target !== me.id ? adm : sb;
   const h = headers(); const origin = `${h.get('x-forwarded-proto') ?? 'https'}://${h.get('host')}`;
+  // 한 번에 1000줄까지만 내려오므로 1000줄씩 끝까지 이어 받는다 (1인 배분이 1000건을 넘어도 잘리지 않게)
+  const allRows = async (q: (a: number, b: number) => PromiseLike<{ data: any[] | null; error: any }>): Promise<{ data: any[]; error: any }> => {
+    const out: any[] = []; for (let i = 0; i < 30; i++) { const { data, error } = await q(i * 1000, i * 1000 + 999); if (error) return { data: out, error }; out.push(...(data ?? [])); if ((data ?? []).length < 1000) break; }
+    return { data: out, error: null }; };
   const cols = 'id,store_name,store_url,product_url,keyword,category,phone,score,score_why,status,note,contact_round,rank_now,rank_prev,next_contact_on';
   const [{ data: todayRows }, { data: follow }, { data: wonRows }, { data: props }] = await Promise.all([
-    isToday ? rd.from('leads').select(cols).eq('assigned_to', target).eq('assigned_date', day).order('score', { ascending: false }).order('id', { ascending: true }).range(0, 4999)   // 점수 같으면 id 순 → 번호 고정
-      : rd.rpc('leads_day_list', { p_date: day, p_user: target }).then(r => r.error ? rd.from('leads').select(cols).eq('assigned_to', target).eq('assigned_date', day).order('score', { ascending: false }).order('id', { ascending: true }).range(0, 4999) : r),   // 지난 날짜: 배분 이력 + 그날 결과 (0072)
+    isToday ? allRows((a, b) => rd.from('leads').select(cols).eq('assigned_to', target).eq('assigned_date', day).order('score', { ascending: false }).order('id', { ascending: true }).range(a, b))   // 점수 같으면 id 순 → 번호 고정
+      : allRows((a, b) => rd.rpc('leads_day_list', { p_date: day, p_user: target }).range(a, b)).then(r => r.error ? allRows((a, b) => rd.from('leads').select(cols).eq('assigned_to', target).eq('assigned_date', day).order('score', { ascending: false }).order('id', { ascending: true }).range(a, b)) : r),   // 지난 날짜: 배분 이력 + 그날 결과 (0072)
     isToday ? rd.from('leads').select(cols).eq('assigned_to', target).eq('status', 'interested').order('last_result_at', { ascending: false }).order('id', { ascending: true }).limit(300) : Promise.resolve({ data: [] as any[] }),   // 관심: 오늘 포함 전부
     isToday ? rd.from('leads').select(cols).eq('assigned_to', target).eq('status', 'won').order('last_result_at', { ascending: false }).order('id', { ascending: true }).limit(300) : Promise.resolve({ data: [] as any[] }),   // 계약 전부
     rd.from('proposals').select('code,lead_id,title,views,last_view_at').eq('owner_id', target).order('last_view_at', { ascending: false, nullsFirst: false }).limit(300),
@@ -104,7 +108,7 @@ export default async function CallsPage({ searchParams }: { searchParams: { u?: 
   return (
     <div style={{ display: 'grid', gap: 20 }}>
       <PageHeader title={(target === me.id ? '' : `${who} · `) + (isToday ? '오늘의 콜 리스트' : `콜 리스트 · ${dayLabel}`)} actions={(lead || mgr) && people.length ? <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>{dateNav}{lead && <Link href={qs(day)} className="btn ghost">전체 현황</Link>}{people.map(p => <Link key={p.id} href={qs(day, p.id)} className={`btn ${p.id === target ? '' : 'ghost'}`}>{p.name}</Link>)}</span> : undefined} desc={isToday ? `오늘 ${t.length}곳 중 ${left}곳 남음 · 관심 ${interested.length} · 계약 ${wonL.length} · 키워드 콜 ${kwCalls}건` : t.length ? `${t.length}곳 · 배분 이력 기준 · 키워드 콜 ${kwCalls}건` : `${dayLabel} 배분된 리스트가 없습니다`}
-        help={<>평일 10:00에 전날보다 순위가 내려간 업체(010 번호 있는 곳)가 자동 배분됩니다. 결과를 안 남긴 건은 다음 날 다른 사람에게 다시 배분될 수 있습니다. 「+ 제안서 추적 링크」로 만든 링크를 고객에게 보내면, 고객이 열 때 알림이 오고 이 줄이 노랗게 표시됩니다.</>} />
+        help={<>평일 10:00에 전날보다 순위가 내려간 업체(010 번호 있는 곳)가 자동 배분되고, 12:30에 오전에 더 수집된 업체가 추가됩니다. 결과를 안 남긴 건은 다음 날 다른 사람에게 다시 배분될 수 있습니다. 「+ 제안서 추적 링크」로 만든 링크를 고객에게 보내면, 고객이 열 때 알림이 오고 이 줄이 노랗게 표시됩니다.</>} />
       {kwRows.length > 0 && <KwMine rows0={kwRows} canEdit={target === me.id || lead} owner={target} who={target === me.id ? '내가' : `${who} 님이`} today={today} />}
       <CallTabs initial={searchParams.t} props={(props ?? []) as Prop[]} origin={(process.env.NEXT_PUBLIC_PROPOSAL_URL || '').replace(/\/$/, '') || origin} history={history} indexes={idx}
         tabs={isToday ? [

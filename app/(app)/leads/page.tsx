@@ -14,14 +14,14 @@ export default async function LeadsAdminPage() {
   const me = await requireRole(['admin', 'head']);
   const sb = supabaseServer(); const today = todayKST();
   const [{ data: st }, { data: settings }, { data: todayRows }, { data: people }, { data: imports }, { data: hot }] = await Promise.all([
-    sb.from('leads').select('status'),
+    supabaseAdmin().rpc('leads_status_counts').then(r => r.error ? sb.from('leads').select('status') : r),   // 전체 건수 (0123) — 줄을 내려받아 세면 1000줄에서 잘린다
     supabaseAdmin().from('app_settings').select('key,value').in('key', ['lead_score_weights', 'lead_daily_per_person', 'lead_recontact_days', 'lead_recipients', 'lead_source']),   // 총괄은 RLS로 못 읽어 0으로 보이던 문제 → 화면 권한은 위에서 확인됨
-    sb.rpc('leads_today_summary', { p_date: today }),
+    supabaseAdmin().rpc('leads_today_counts', { p_date: today }).then(r => r.error ? sb.rpc('leads_today_summary', { p_date: today }) : r),
     sb.from('v_sales_people').select('id,name,team_id').order('name'),
     sb.from('lead_imports').select('id,file_name,rows_in,added,updated,skipped,created_at').order('id', { ascending: false }).limit(5),
     sb.from('proposals').select('code,title,views,last_view_at,owner_id').gt('views', 0).order('last_view_at', { ascending: false }).limit(15),
   ]);
-  const cnt: Record<string, number> = {}; (st ?? []).forEach(r => { cnt[r.status] = (cnt[r.status] ?? 0) + 1; });
+  const cnt: Record<string, number> = {}; ((st ?? []) as { status: string; cnt?: number }[]).forEach(r => { cnt[r.status] = (cnt[r.status] ?? 0) + (r.cnt ?? 1); });
   const s = Object.fromEntries((settings ?? []).map(x => [x.key, x.value]));
   const w = JSON.parse(s.lead_score_weights || '{}'); const name = Object.fromEntries((people ?? []).map(p => [p.id, p.name]));
   const per: Record<string, Record<string, number>> = {};
@@ -29,7 +29,7 @@ export default async function LeadsAdminPage() {
 
   return (
     <div style={{ display: 'grid', gap: 20 }}>
-      <PageHeader title="콜 리스트 관리" desc="순위 수집에서 전날보다 내려간 업체(010 번호 있는 곳) → 평일 10:00 영업사원별 자동 배분 (AI 사용 안 함)" />
+      <PageHeader title="콜 리스트 관리" desc="순위 수집에서 전날보다 내려간 업체(010 번호 있는 곳) → 평일 10:00 영업사원별 자동 배분 · 12:30 추가 배분 (AI 사용 안 함)" />
       <AiStats />
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         {Object.entries(LS).map(([k, l]) => <span key={k} className="pill" style={{ background: 'var(--panel)', border: '1px solid var(--line)', color: 'var(--ink)' }}>{l} {cnt[k] ?? 0}</span>)}
