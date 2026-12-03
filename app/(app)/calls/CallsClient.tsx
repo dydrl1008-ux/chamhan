@@ -1,7 +1,8 @@
 'use client';
+import { useSafeTransition } from '@/lib/useSafeTransition';
 import { useEffect } from 'react';
 import { dbFrom } from '../my-db/actions';
-import { useState, useTransition } from 'react';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { notify } from '@/components/Toast';
 import { setResult, makeTrackLink, undoResult, setNext, registerWatchFromLead } from './actions';
@@ -24,7 +25,7 @@ type SaveState = { st: 'saving' | 'ok' | 'fail'; msg?: string; retry?: () => voi
 
 export default function CallsClient({ rows, props, origin, history = {}, indexes = {}, onPatch }: { rows: Lead[]; props: Prop[]; origin: string; history?: Record<number, Hist[]>; indexes?: Record<number, LeadIndex>; onPatch?: (id: number, patch: Patch) => void }) {
   const [shown, setShown] = useState(100);   // 1,000곳 넘게 배분되면 한꺼번에 그리다 브라우저가 멈춤 → 100곳씩
-  const r = useRouter(); const [busy, start] = useTransition();
+  const r = useRouter(); const [busy, start] = useSafeTransition();
   // 결과 기록: 화면 먼저 바꾸고(낙관적) 저장은 뒤에서. 줄 단위 상태 · 실패 시 자동 재시도 3회 · 그래도 실패면 "재시도" 버튼
   const [sv, setSv] = useState<Record<number, SaveState>>({});
   const [local, setLocal] = useState<Record<number, Patch>>({});

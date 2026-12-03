@@ -38,7 +38,7 @@ export async function saveLeadSettings(fd: FormData): Promise<R> {
 
 export async function assignNow(): Promise<R> {
   if (!(await lead())) return { ok: false, msg: '권한 없음' };
-  const { data, error } = await supabaseServer().rpc('leads_assign_today');
+  const { data, error } = await supabaseAdmin().rpc('leads_assign_today');   // 순위 수집 가져오기까지 하면 몇 초 넘게 걸려 로그인 권한의 시간 제한(8초)에 걸린다 → 권한은 위에서 확인했으니 서버 권한으로
   if (error) return { ok: false, msg: error.message };
   revalidatePath('/leads'); revalidatePath('/calls');
   return { ok: true, msg: `오늘 배분된 콜 리스트 ${data}건` };

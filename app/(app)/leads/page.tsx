@@ -6,6 +6,7 @@ import { PageHeader, Section, Cell, Empty } from '@/components/ui';
 import { AiStats, kst } from '../ai/shared';
 import LeadsClient from './LeadsClient';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;   // 「지금 배분」이 순위 수집에서 가져오느라 오래 걸려도 끊기지 않게
 
 const LS: Record<string, string> = { new: '배분 대기', assigned: '오늘 배분', called: '연결 안 됨', interested: '관심', rejected: '거절', won: '계약', excluded: '제외' };
 

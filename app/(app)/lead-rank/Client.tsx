@@ -1,5 +1,6 @@
 'use client';
-import { useState, useTransition } from 'react';
+import { useSafeTransition } from '@/lib/useSafeTransition';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { notify } from '@/components/Toast';
 import { Section } from '@/components/ui';
@@ -8,7 +9,7 @@ import { setLeadRankOn, setLeadRankConc, testLeadRank, addLeadKw, uploadLeadCont
 
 /** 켜기·끄기 · 동시 조회 수 · 시험 조회 · 키워드 추가 */
 export default function Client({ on, conc, note }: { on: boolean; conc: number; note: string }) {
-  const r = useRouter(); const [busy, start] = useTransition();
+  const r = useRouter(); const [busy, start] = useSafeTransition();
   const [c, setC] = useState(conc); const [n, setN] = useState(10); const [kw, setKw] = useState(''); const [res, setRes] = useState('');
   const [pool, setPool] = useState<{ total: number; top: { keyword: string; vol: number }[]; active: number } | null>(null); const [pn, setPn] = useState(100); const [pv, setPv] = useState(1000);
   const loadPool = () => start(async () => { const x = await leadKwPool(); if (!x.ok) { notify(x.msg, 'bad', 8000); return; } setPool(x); });

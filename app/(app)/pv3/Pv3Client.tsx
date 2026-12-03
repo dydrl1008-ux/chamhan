@@ -1,5 +1,6 @@
 'use client';
-import { Fragment, useRef, useState, useTransition } from 'react';
+import { useSafeTransition } from '@/lib/useSafeTransition';
+import { Fragment, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { notify } from '@/components/Toast';
 import { Section, Status } from '@/components/ui';
@@ -12,7 +13,7 @@ const SRC: Record<string, [string, 'ok' | 'wait' | 'bad' | 'off']> = { worker: [
 type StoreRow = { id: number; store_name: string; leak: string; lead: string; rank: number | null; matched: boolean; src: string; ready: boolean; headline: string };
 
 export default function Pv3Client({ rows, kakao: k0, style: s0, knowledge, principles }: { rows: KwRow[]; kakao: string; style: string; knowledge: KnRow[]; principles: { id: number; text: string; category: string }[] }) {
-  const r = useRouter(); const [busy, start] = useTransition();
+  const r = useRouter(); const [busy, start] = useSafeTransition();
   const [kw, setKw] = useState(''); const [n, setN] = useState(30);
   const [open, setOpen] = useState<string | null>(null); const [stores, setStores] = useState<Record<string, StoreRow[]>>({}); const [raw, setRaw] = useState<Record<string, { id: number; title: string; status: string; result: string }[]>>({});
   const [kakao, setKakao] = useState(k0); const [style, setStyle] = useState(s0);

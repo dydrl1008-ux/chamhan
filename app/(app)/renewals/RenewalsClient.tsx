@@ -1,5 +1,6 @@
 'use client';
-import { useState, useTransition } from 'react';
+import { useSafeTransition } from '@/lib/useSafeTransition';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { notify } from '@/components/Toast';
 import { Status } from '@/components/ui';
@@ -20,7 +21,7 @@ function Age({ today, d }: { today: string; d: string }) {
 }
 
 export default function RenewalsClient({ mode, rows, people = [], names = {}, today }: { mode: 'mine' | 'tome' | 'distribute' | 'all'; rows: Churn[]; people?: Person[]; names?: Record<string, string>; today: string }) {
-  const r = useRouter(); const [busy, start] = useTransition();
+  const r = useRouter(); const [busy, start] = useSafeTransition();
   const [why, setWhy] = useState<Record<number, string>>({}); const [ask, setAsk] = useState<number | null>(null);
   const [sel, setSel] = useState<Set<number>>(new Set()); const [to, setTo] = useState(''); const [settle, setSettle] = useState(true);
   const run = (p: Promise<{ ok: boolean; msg: string }>) => start(async () => { const x = await p; notify(x.msg, x.ok ? 'ok' : 'bad'); if (x.ok) { setSel(new Set()); setAsk(null); r.refresh(); } });
@@ -87,7 +88,7 @@ export default function RenewalsClient({ mode, rows, people = [], names = {}, to
 
 /** 어드민·총괄: 지금 정산 데이터로 이탈 고객 갱신 (미결제 1주·2주 알림도 이때 나감) */
 export function SyncButton() {
-  const r = useRouter(); const [busy, start] = useTransition();
+  const r = useRouter(); const [busy, start] = useSafeTransition();
   return <button className="btn ghost sm" disabled={busy} onClick={() => {
     if (!confirm('지금 정산 데이터로 이탈 고객을 갱신합니다.\n종료 후 7일·14일 지난 건은 담당자에게 알림이 갑니다. 진행할까요?')) return;
     start(async () => { const x = await syncNow(); notify(x.msg, x.ok ? 'ok' : 'bad'); if (x.ok) r.refresh(); });

@@ -1,5 +1,6 @@
 'use client';
-import { useState, useTransition } from 'react';
+import { useSafeTransition } from '@/lib/useSafeTransition';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { notify } from '@/components/Toast';
 import { Section, Status } from '@/components/ui';
@@ -35,7 +36,7 @@ async function readText(f: File): Promise<string> {
 }
 
 export default function AgenciesClient({ mode, rows }: { mode: 'upload' | 'table'; rows: Agency[] }) {
-  const r = useRouter(); const [busy, start] = useTransition();
+  const r = useRouter(); const [busy, start] = useSafeTransition();
   const [room, setRoom] = useState(''); const [file, setFile] = useState<File | null>(null);
   const [sel, setSel] = useState<Set<number>>(new Set()); const [open, setOpen] = useState<number | null>(null);
   const [edit, setEdit] = useState<Record<number, { draft: string; note: string }>>({});

@@ -1,5 +1,6 @@
 'use client';
-import { Fragment, useState, useTransition } from 'react';
+import { useSafeTransition } from '@/lib/useSafeTransition';
+import { Fragment, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { notify } from '@/components/Toast';
 import { Section } from '@/components/ui';
@@ -38,7 +39,7 @@ async function readText(f: File) { const b = await f.arrayBuffer(); const u = ne
 type Person = { id: string; name: string; team_id: number | null };
 export default function LeadsClient({ isAdmin, w, per, recontact, source, people, recipients }: { isAdmin: boolean; w: Record<string, number>; per: number; recontact: number; source: string; people: Person[]; recipients: string[] }) {
   const [sel, setSel] = useState<string[]>(recipients); const toggle = (id: string) => setSel(v => v.includes(id) ? v.filter(x => x !== id) : [...v, id]);
-  const r = useRouter(); const [busy, start] = useTransition(); const [file, setFile] = useState<File | null>(null); const [preview, setPreview] = useState('');
+  const r = useRouter(); const [busy, start] = useSafeTransition(); const [file, setFile] = useState<File | null>(null); const [preview, setPreview] = useState('');
   const upload = () => start(async () => {
     const rows = parseCSV(await readText(file!)); if (rows.length < 2) { notify('읽을 행이 없습니다. 첫 줄이 열 이름인 CSV인지 확인하세요.', 'bad'); return; }
     const head = rows[0].map(norm); const idx: Record<string, number> = {};

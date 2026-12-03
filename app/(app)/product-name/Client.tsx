@@ -1,5 +1,6 @@
 'use client';
-import { useEffect, useState, useTransition } from 'react';
+import { useSafeTransition } from '@/lib/useSafeTransition';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { notify } from '@/components/Toast';
 import { Status } from '@/components/ui';
@@ -30,7 +31,7 @@ function NameRow({ label, name, onCopy }: { label?: string; name: string; onCopy
 }
 
 export default function ProductNameClient({ tasks }: { tasks: NameTask[] }) {
-  const r = useRouter(); const [busy, start] = useTransition();
+  const r = useRouter(); const [busy, start] = useSafeTransition();
   const [f, setF] = useState({ brand: '', main: '', must: '', optional: '', note: '' });
   const [open, setOpen] = useState<number | null>(tasks[0]?.id ?? null); const [fb, setFb] = useState<Record<number, string>>({});
   const pending = tasks.some(t => ['queued', 'running', 'waiting', 'review'].includes(t.status));
