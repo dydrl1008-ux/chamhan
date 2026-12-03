@@ -15,7 +15,7 @@ export default async function LeadsAdminPage() {
   const sb = supabaseServer(); const today = todayKST();
   const [{ data: st }, { data: settings }, { data: todayRows }, { data: people }, { data: imports }, { data: hot }] = await Promise.all([
     sb.from('leads').select('status'),
-    supabaseAdmin().from('app_settings').select('key,value').in('key', ['lead_score_weights', 'lead_daily_per_person', 'lead_recontact_days', 'lead_recipients']),   // 총괄은 RLS로 못 읽어 0으로 보이던 문제 → 화면 권한은 위에서 확인됨
+    supabaseAdmin().from('app_settings').select('key,value').in('key', ['lead_score_weights', 'lead_daily_per_person', 'lead_recontact_days', 'lead_recipients', 'lead_source']),   // 총괄은 RLS로 못 읽어 0으로 보이던 문제 → 화면 권한은 위에서 확인됨
     sb.rpc('leads_today_summary', { p_date: today }),
     sb.from('v_sales_people').select('id,name,team_id').order('name'),
     sb.from('lead_imports').select('id,file_name,rows_in,added,updated,skipped,created_at').order('id', { ascending: false }).limit(5),
@@ -29,12 +29,12 @@ export default async function LeadsAdminPage() {
 
   return (
     <div style={{ display: 'grid', gap: 20 }}>
-      <PageHeader title="콜 리스트 관리" desc="업체 업로드 → 점수 → 평일 09:00 영업사원별 자동 배분 (AI 사용 안 함)" />
+      <PageHeader title="콜 리스트 관리" desc="순위 수집에서 전날보다 내려간 업체(010 번호 있는 곳) → 평일 10:00 영업사원별 자동 배분 (AI 사용 안 함)" />
       <AiStats />
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         {Object.entries(LS).map(([k, l]) => <span key={k} className="pill" style={{ background: 'var(--panel)', border: '1px solid var(--line)', color: 'var(--ink)' }}>{l} {cnt[k] ?? 0}</span>)}
       </div>
-      <LeadsClient isAdmin={me.role === 'admin'} w={w} per={Number(s.lead_daily_per_person || 30)} recontact={Number(s.lead_recontact_days || 30)} people={(people ?? []) as { id: string; name: string; team_id: number | null }[]} recipients={(() => { try { return JSON.parse(s.lead_recipients || '[]') as string[]; } catch { return []; } })()} />
+      <LeadsClient isAdmin={me.role === 'admin'} w={w} per={Number(s.lead_daily_per_person || 30)} recontact={Number(s.lead_recontact_days || 30)} source={String(s.lead_source || 'ykad').replace(/"/g, '')} people={(people ?? []) as { id: string; name: string; team_id: number | null }[]} recipients={(() => { try { return JSON.parse(s.lead_recipients || '[]') as string[]; } catch { return []; } })()} />
       <div className="grid2">
         <Section title="오늘 배분 · 결과" sub={today} flush>
           {Object.keys(per).length ? <div className="tbl-wrap"><table><thead><tr><th>영업사원</th><th>배분</th><th>남음</th><th>관심</th><th>계약</th><th>거절·부재</th></tr></thead><tbody>

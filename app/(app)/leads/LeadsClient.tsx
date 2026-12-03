@@ -36,7 +36,7 @@ const date = (v: string) => { const m = v.match(/(\d{4})[.\-/년\s]+(\d{1,2})[.\
 async function readText(f: File) { const b = await f.arrayBuffer(); const u = new TextDecoder('utf-8').decode(b); return (u.match(/�/g)?.length ?? 0) > 5 ? new TextDecoder('euc-kr').decode(b) : u; }
 
 type Person = { id: string; name: string; team_id: number | null };
-export default function LeadsClient({ isAdmin, w, per, recontact, people, recipients }: { isAdmin: boolean; w: Record<string, number>; per: number; recontact: number; people: Person[]; recipients: string[] }) {
+export default function LeadsClient({ isAdmin, w, per, recontact, source, people, recipients }: { isAdmin: boolean; w: Record<string, number>; per: number; recontact: number; source: string; people: Person[]; recipients: string[] }) {
   const [sel, setSel] = useState<string[]>(recipients); const toggle = (id: string) => setSel(v => v.includes(id) ? v.filter(x => x !== id) : [...v, id]);
   const r = useRouter(); const [busy, start] = useTransition(); const [file, setFile] = useState<File | null>(null); const [preview, setPreview] = useState('');
   const upload = () => start(async () => {
@@ -91,6 +91,7 @@ export default function LeadsClient({ isAdmin, w, per, recontact, people, recipi
         <form action={fd => act(saveLeadSettings(fd))} style={{ display: 'grid', gridTemplateColumns: '1fr 90px', gap: 8, alignItems: 'center' }}>
           {([['ad_running', '광고 집행 중'], ['rank_drop', '순위 하락'], ['review_vs_rank', '리뷰 100+인데 40위 밖'], ['new_store', '개설 6개월 이내'], ['has_phone', '전화번호 있음']] as const).map(([k, l]) =>
             <Fragment key={k}><label htmlFor={k}>{l} (점)</label><input id={k} name={k} type="number" defaultValue={w[k] ?? 0} disabled={!isAdmin} /></Fragment>)}
+          <label htmlFor="source">가져오는 곳</label><select id="source" name="source" defaultValue={source} disabled={!isAdmin} style={{ gridColumn: '1 / -1' }}><option value="rank">순위 수집 — 전날보다 순위가 내려간 업체 중 010 번호 있는 곳만</option><option value="both">순위 수집 + 예전 방식 같이</option><option value="ykad">예전 방식 (업로드·점수 순)</option></select>
           <label htmlFor="per">1인당 하루 배분 (곳) — 0 = 제한 없이 인원수로 균등</label><input id="per" name="per" type="number" min={0} defaultValue={per} disabled={!isAdmin} />
           <label htmlFor="recontact">거절 후 다시 배분까지 (일)</label><input id="recontact" name="recontact" type="number" defaultValue={recontact} disabled={!isAdmin} />
           {isAdmin && <div style={{ gridColumn: '1 / -1', textAlign: 'right' }}><button className="btn sm" disabled={busy}>저장</button></div>}

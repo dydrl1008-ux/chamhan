@@ -1,6 +1,6 @@
 // 콜 리스트용 순위 수집 (1단계) — 키워드별 상위 100위를 지수 프로그램으로 하루 한 번 조회해 기록하고, 전날 기록과 비교해 하락 업체를 미리 뽑아 둔다.
 //   · 07:00 부터 5분마다 이어서 (cron tick). 켜기 전에는 아무것도 조회하지 않는다 (조회 1건마다 비용)
-//   · 콜 리스트(leads)·배분에는 아직 연결하지 않음 — 며칠 기존 방식과 비교한 뒤 연결
+//   · 오늘의 콜 리스트는 이 기록에서 가져간다 (0122 leads_from_drops — 전날보다 내려간 몰 중 010 번호 있는 곳, 평일 10:00 배분)
 import { isBigMall } from '@/lib/bigMalls';
 import { createClient } from '@supabase/supabase-js';
 import { search } from '@/lib/nsc';
@@ -179,5 +179,13 @@ export async function callsFor(sb: Sb, malls: string[]): Promise<Map<string, Cal
   const out = new Map<string, CallRec>(); const list = [...new Set(malls.filter(Boolean))]; if (!list.length) return out;
   for (let i = 0; i < list.length; i += 2000) { const { data, error } = await sb.rpc('lead_calls_for', { p_malls: list.slice(i, i + 2000) }); if (error) return out;
     (data ?? []).forEach((x: any) => out.set(x.mall, { user_id: x.user_id, user_name: x.user_name ?? '', result: x.result ?? '', memo: x.memo ?? '', result_at: x.result_at, prev: Array.isArray(x.prev) ? x.prev : [] })); }
+  return out;
+}
+
+/** 몰 이름 목록 → 오늘의 콜 리스트로 오늘 누구에게 배분됐는지 (0122 lead_assigned_for — 함수가 없으면 빈 값) */
+export async function assignedFor(sb: Sb, malls: string[]): Promise<Map<string, { user_id: string; user_name: string }>> {
+  const out = new Map<string, { user_id: string; user_name: string }>(); const list = [...new Set(malls.filter(Boolean))]; if (!list.length) return out;
+  for (let i = 0; i < list.length; i += 2000) { const { data, error } = await sb.rpc('lead_assigned_for', { p_malls: list.slice(i, i + 2000) }); if (error) return out;
+    (data ?? []).forEach((x: any) => out.set(x.mall, { user_id: x.user_id, user_name: x.user_name ?? '' })); }
   return out;
 }

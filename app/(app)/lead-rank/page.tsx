@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation';
 import { createClient } from '@supabase/supabase-js';
 import { getProfile } from '@/lib/auth/session';
 import { PageHeader, Section, Empty } from '@/components/ui';
-import { leadRankCfg, kstNow, rankIn, RECHECK_MIN, callsFor, dropsWithContacts, mallLookup, claimsFor, CLAIM_DAYS, LOW_COV, LOW_MIN_MALLS, LEAD_ST, START_HM, END_HM, MAX_FAIL, PAGE1, MIN_DROP, type Item } from '@/lib/leadRank';
+import { leadRankCfg, kstNow, rankIn, RECHECK_MIN, callsFor, assignedFor, dropsWithContacts, mallLookup, claimsFor, CLAIM_DAYS, LOW_COV, LOW_MIN_MALLS, LEAD_ST, START_HM, END_HM, MAX_FAIL, PAGE1, MIN_DROP, type Item } from '@/lib/leadRank';
 import Client from './Client';
 import ClaimBtn from './ClaimBtn';
 import RecheckBtn from './RecheckBtn';
@@ -16,7 +16,7 @@ export const maxDuration = 60;
 const G = '#12B76A', R = '#F04438', B = '#3B5BDB', M = '#667085';
 const md = (d?: string | null) => d ? String(d).slice(5).replace('-', '/') : '';
 
-/** 콜 리스트용 순위 수집 (1단계) — 총괄·대표만. 왼쪽 키워드, 오른쪽 그 키워드의 오늘 순위표(전날 대비). 아직 콜 리스트·배분에는 연결돼 있지 않다 */
+/** 콜 리스트용 순위 수집 (1단계) — 총괄·대표만. 왼쪽 키워드, 오른쪽 그 키워드의 오늘 순위표(전날 대비). 오늘의 콜 리스트는 여기 기록에서 가져간다 (0122) */
 export default async function Page({ searchParams }: { searchParams: { kw?: string } }) {
   const p = await getProfile(); if (!p) redirect('/login');
   if (!p.is_active) redirect('/');
@@ -58,6 +58,7 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
   const look = sel && cur ? await mallLookup(sb, grid.map(x => x.m)) : new Map<string, { phone: string; email: string; src: string; biz: string }>();
   // 누가 들고 있는지 — 다른 직원이 가져간 업체는 숨긴다 (총괄·대표는 전부 보고, 본인 것은 표시만)
   const claims = await claimsFor(sb, sel ? grid.map(x => x.m) : dropAll.map(d => d.mall));
+  const asg = await assignedFor(sb, sel ? grid.map(x => x.m) : dropAll.map(d => d.mall));   // 오늘의 콜 리스트로 오늘 다른 직원에게 배분된 업체도 숨긴다
   const calls = await callsFor(sb, sel ? grid.map(x => x.m) : dropAll.map(d => d.mall)); const meC = { id: p.id, boss };
   // 키워드별 미연락 — 그 키워드 순위표의 몰 수(전화 유무와 무관)에서, 이미 결과를 남겼거나 누가 가져간 몰 수를 뺀다 (0119 lead_kw_done)
   { const doneBy = new Map<string, number>(); let okFn = true;
@@ -71,7 +72,7 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
   // 하락 업체 순서 — 영업사원은 사람마다 다른 순서(그날 하루는 고정)로 섞어 같은 업체에 몰리지 않게 한다. 총괄·대표는 순위 높던 순
   const hash = (t: string) => { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
   const dropOrder = (a: any, b: any) => boss ? a.rank_prev - b.rank_prev : hash(p.id + day + a.keyword + a.mall) - hash(p.id + day + b.keyword + b.mall);
-  const hidden = (m: string) => { const c = claims.get(m); return !!c && !boss && c.user_id !== p.id; };
+  const hidden = (m: string) => { if (boss) return false; const c = claims.get(m); const a = asg.get(m); return (!!c && c.user_id !== p.id) || (!!a && a.user_id !== p.id); };
   const daysLeft = (u: string) => Math.max(0, Math.ceil((new Date(u).getTime() - Date.now()) / 86400e3));
   const claimTag = (m: string) => { const c = claims.get(m); if (!c) return null; const mine = c.user_id === p.id;
     return <span className="pill" style={{ marginLeft: 10, background: '#E0EAFF', color: '#3538CD' }}>{mine ? '내 DB' : `${c.user_name || '직원'} 가져감`}{c.paid ? ' · 결제' : ` · ${daysLeft(c.until)}일 남음`}</span>; };
@@ -101,7 +102,7 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
   const card = (k: string, v: React.ReactNode, s: React.ReactNode, color = '#101828') => <div key={k} className="card" style={{ padding: '14px 16px' }}><div style={{ fontSize: 12.5, color: M, fontWeight: 600 }}>{k}</div><div className="num" style={{ fontSize: 26, fontWeight: 800, color, lineHeight: 1.25 }}>{v}</div><div style={{ fontSize: 12, color: M }}>{s}</div></div>;
   return <div style={{ display: 'grid', gap: 18 }}>
     <PageHeader title="콜 리스트 순위 수집" badge={<span className="pill">1단계 · 시험</span>}
-      desc={`키워드별 상위 100위를 하루 한 번 조회해 전날과 비교합니다 · ${START_HM}~${END_HM} 사이 5분마다 이어서 조회 · 아직 콜 리스트·배분에는 반영되지 않습니다`}
+      desc={`키워드별 상위 100위를 하루 한 번 조회해 전날과 비교합니다 · ${START_HM}~${END_HM} 사이 5분마다 이어서 조회 · 전날보다 내려간 업체 중 010 번호 있는 곳은 평일 10:00 오늘의 콜 리스트로 배분됩니다`}
       help={<>「내 DB로 가져가기」를 누르면 내 DB에 담기고 {CLAIM_DAYS}일 동안 다른 직원 화면에서 빠집니다. 그 안에 결제로 바꾸지 않으면 다시 풀립니다. 조회 1건마다 비용이 발생합니다. 하락 기준: {PAGE1}위 안에 있던 몰이 {MIN_DROP}위 이상 밀렸거나 100위 밖으로 나간 경우. 몰 이름이 없는 가격비교 상품은 기록만 하고 하락 대상에는 넣지 않습니다. 「너무 빠른 조회」가 나오면 잠깐 쉬었다가 그 키워드를 뒤에서 다시 조회합니다.</>} />
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
       {card('오늘 조회', <>{done.toLocaleString()}<span style={{ fontSize: 14, color: M, fontWeight: 600 }}> / {total.toLocaleString()}</span></>, times.length ? `${hm(times[0])} ~ ${hm(times[times.length - 1])}` : '아직 없음', B)}
