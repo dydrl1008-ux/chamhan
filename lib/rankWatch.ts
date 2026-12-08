@@ -57,6 +57,19 @@ export async function watchRows(users?: string[]): Promise<WatchRow[]> {
     return { id: x.id, user_id: x.user_id, owner: nm.get(x.user_id) ?? '', group: x.group_name?.trim() || GROUP_NONE, keyword: x.keyword, title: o?.title || x.title, store: o?.store || x.store, url: x.url, memo: x.memo, cur_rank: cur, cur_at: o?.cur_at ?? null, prev_rank: prev, diff: cur && prev ? prev - cur : null, trend, active: true, q_status: null, mid: x.mid, mid_type: x.mid_type, cmp_mid: x.mid_type === '원부' ? x.mid : null, image_url: x.image_url, click: o?.cur_click ?? null, prev_click: o?.prev_click ?? null, sale: o?.cur_sale ?? null, prev_sale: o?.prev_sale ?? null, quality: o?.cur_quality ?? null, prev_quality: o?.prev_quality ?? null }; });
 }
 
+/** 순위 체크 항목이 있는 사람들 (담당자 선택 목록용). 한 번에 1,000줄까지만 오므로 사람 순서로 읽고,
+ *  1,000줄이 꽉 차면 마지막에 받은 사람 다음부터 이어서 읽는다 — 항목이 아무리 많아도 요청은 사람 수를 넘지 않는다 */
+export async function watchOwners(deps: { wh?: any } = {}): Promise<Set<string>> {
+  const wh = deps.wh ?? supabaseAdmin(); const out = new Set<string>(); let after = '';
+  for (let i = 0; i < 1000; i++) {
+    let q = wh.from('rank_watch_items').select('user_id').eq('active', true); if (after) q = q.gt('user_id', after);
+    const { data, error } = await q.order('user_id').limit(1000); if (error) throw new Error(needSql(error.message));
+    for (const o of data ?? []) out.add(o.user_id); if ((data ?? []).length < 1000) break;
+    after = data[data.length - 1].user_id;
+  }
+  return out;
+}
+
 /** 순위 이력 (최근 N일) — 워크허브 조회 기록, 그 이전 구간은 예전 ykreward 기록으로 채움 */
 export async function watchHistory(ids: string[], days = 30): Promise<Record<string, HistPt[]>> {
   if (!ids.length) return {}; const since = new Date(Date.now() - days * 864e5).toISOString(); const wh = supabaseAdmin(); const mine: Record<string, HistPt[]> = {}, old: Record<string, HistPt[]> = {};
