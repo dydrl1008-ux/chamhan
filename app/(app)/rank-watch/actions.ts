@@ -2,7 +2,8 @@
 import { revalidatePath } from 'next/cache';
 import { getProfile } from '@/lib/auth/session';
 import { supabaseServer } from '@/lib/supabase/server';
-import { watchRows, checkWatch, addWatch, setWatchGroup, removeWatch, saveWatchOrder } from '@/lib/rankWatch';
+import { watchRows, checkWatch, addWatch, addWatchBulk, setWatchGroup, removeWatch, saveWatchOrder } from '@/lib/rankWatch';
+import { BULK_MAX } from '@/lib/rankWatchBulk';
 type R = { ok: boolean; msg: string };
 export async function toggleGroupStar(groupKey: string, on: boolean): Promise<R> {
   const me = await getProfile(); if (!me) return { ok: false, msg: '로그인 필요' };
@@ -24,6 +25,13 @@ export async function addItems(fd: FormData): Promise<R> {
   const me = await getProfile(); if (!me) return { ok: false, msg: '로그인 필요' };
   const r = await addWatch({ userId: me.id, url: String(fd.get('url') || ''), keywords: String(fd.get('keywords') || '').split(/[\n,，]/), group: String(fd.get('group') || ''), memo: String(fd.get('memo') || '') });
   if (r.ok) revalidatePath('/rank-watch'); return r;
+}
+/** 대량 등록: 내 담당으로 (엑셀·시트에서 붙여 넣은 줄 — 화면에서 읽은 줄을 그대로 받아 서버에서 다시 확인한다) */
+export async function addBulk(rows: { url: string; keywords: string[]; group: string; memo: string }[]): Promise<R> {
+  const me = await getProfile(); if (!me) return { ok: false, msg: '로그인 필요' };
+  if (!Array.isArray(rows) || !rows.length) return { ok: false, msg: '등록할 줄이 없습니다' };
+  const r = await addWatchBulk({ userId: me.id, rows: rows.slice(0, BULK_MAX).map(x => ({ url: String(x?.url ?? ''), keywords: Array.isArray(x?.keywords) ? x.keywords.slice(0, 200).map(k => String(k ?? '')) : [], group: String(x?.group ?? ''), memo: String(x?.memo ?? '') })) });
+  if (r.n > 0) revalidatePath('/rank-watch'); return { ok: r.ok, msg: r.msg };
 }
 /** 업체 이동 (내 계정 담당 건만) */
 export async function moveGroup(ids: string[], group: string): Promise<R> {

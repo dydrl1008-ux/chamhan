@@ -5,6 +5,7 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { watchRows, watchHistory, type WatchRow, type HistPt } from '@/lib/rankWatch';
 import RankWatchClient from './RankWatchClient';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 300;   // 예약 실행(api/cron/tick)과 같은 값 — 「재체크」(최대 40초 + 조회 한 건)·대량 등록 첫 조회가 지수 프로그램이 느릴 때도 중간에 끊기지 않게. 이 줄이 없던 때보다 줄어들지 않는 값으로 둔다
 export default async function RankWatchPage({ searchParams }: { searchParams: { u?: string } }) {
   const me = (await getProfile())!; const sb = supabaseServer(); const all = me.role === 'admin' || me.role === 'head' || me.is_mgmt;
   const [{ data: stars }, { data: profs }, { data: grps }, { data: owners }] = await Promise.all([

@@ -4,6 +4,7 @@
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { search } from '@/lib/nsc';
 import { ykr, ykrReady } from '@/lib/ykreward';
+import { BULK_MAX, KW_MAX } from '@/lib/rankWatchBulk';
 
 export type WatchRow = { id: string; user_id: string; owner: string; group: string; keyword: string; title: string | null; store: string | null; url: string | null; memo: string | null; cur_rank: number | null; cur_at: string | null; prev_rank: number | null; diff: number | null; trend: string | null; active: boolean; q_status: string | null; mid: string | null; mid_type: string | null; cmp_mid: string | null; image_url: string | null; click?: number | null; prev_click?: number | null; sale?: number | null; prev_sale?: number | null; quality?: number | null; prev_quality?: number | null };
 export type HistPt = { t: string; r: number | null };
@@ -122,6 +123,39 @@ export async function addWatch(p: { userId: string; url: string; keywords: strin
   if (error) return { ok: false, msg: '등록 실패: ' + needSql(error.message), n: 0 };
   let first = ''; try { const c = await checkWatch((ins ?? []).map((w: any) => ({ ...w, title: null, store: null, image_url: null }) as WatchRow), 25000); first = c.ok ? ' · 첫 순위 조회 완료' : ` · 첫 순위는 「재체크」로 (${c.msg})`; } catch { first = ' · 첫 순위는 「재체크」로'; }
   return { ok: true, msg: `${ins?.length ?? 0}개 등록 (${r.type})${first}${have.size ? ` · 이미 있던 ${have.size}개 제외` : ''}`, n: ins?.length ?? 0 };
+}
+/** 대량 등록 — 여러 상품을 한 번에 (엑셀·시트에서 붙여 넣은 줄). 본인 담당에 이미 있는 상품·키워드는 건너뛴다.
+ *  첫 순위는 시간이 되는 만큼만 바로 조회하고, 남은 건은 자동 조회(5분마다)가 이어서 조회한다 */
+export async function addWatchBulk(p: { userId: string; rows: { url: string; keywords: string[]; group: string; memo: string }[] }, deps: { wh?: any; check?: typeof checkWatch } = {}): Promise<{ ok: boolean; msg: string; n: number }> {
+  const wh = deps.wh ?? supabaseAdmin(); const check = deps.check ?? checkWatch; const norm = (k: unknown) => String(k ?? '').trim().replace(/\s+/g, ' ');
+  const want: { url: string; mid: string; type: string; keyword: string; group: string | null; memo: string | null }[] = []; const seen = new Set<string>(); let badUrl = 0;
+  for (const r of p.rows) { const t = parseTarget(String(r.url ?? '')); if (!t.ok) { badUrl++; continue; }
+    const g = String(r.group ?? '').trim(); const group = g && g !== GROUP_NONE ? g.slice(0, 60) : null; const memo = String(r.memo ?? '').trim().slice(0, 200) || null;
+    for (const k0 of r.keywords ?? []) { const k = norm(k0); if (!k || k.length > KW_MAX) continue; const key = `${t.type}|${t.mid}|${k}`; if (seen.has(key)) continue; seen.add(key); want.push({ url: t.url, mid: t.mid, type: t.type, keyword: k, group, memo }); } }
+  if (!want.length) return { ok: false, msg: '등록할 상품·키워드가 없습니다' + (badUrl ? ` (주소를 읽지 못한 줄 ${badUrl}개)` : ''), n: 0 };
+  if (want.length > BULK_MAX) return { ok: false, msg: `한 번에 ${BULK_MAX.toLocaleString()}개까지 등록할 수 있습니다 (지금 ${want.length.toLocaleString()}개) — 나눠서 넣어 주세요`, n: 0 };
+  // 이미 등록된 것 — 본인 담당 · 같은 상품 번호 · 같은 키워드. 1,000줄씩 끝까지 읽는다
+  const mids = [...new Set(want.map(w => w.mid))]; const have = new Set<string>();
+  for (let i = 0; i < mids.length; i += 100) for (let off = 0; ; off += 1000) {
+    const { data, error } = await wh.from('rank_watch_items').select('id,mid,mid_type,keyword').eq('user_id', p.userId).eq('active', true).in('mid', mids.slice(i, i + 100)).order('id').range(off, off + 999);
+    if (error) return { ok: false, msg: needSql(error.message), n: 0 };
+    for (const x of data ?? []) have.add(`${x.mid_type}|${x.mid}|${norm(x.keyword)}`); if ((data ?? []).length < 1000) break; }
+  const todo = want.filter(w => !have.has(`${w.type}|${w.mid}|${w.keyword}`)); const dup = want.length - todo.length;
+  if (!todo.length) return { ok: false, msg: '전부 이미 등록된 상품·키워드입니다', n: 0 };
+  const { data: mx } = await wh.from('rank_watch_items').select('sort_order').eq('user_id', p.userId).order('sort_order', { ascending: false }).limit(1); let so = Number(mx?.[0]?.sort_order ?? 0);
+  const ins: any[] = []; let insErr = '';
+  for (let i = 0; i < todo.length && !insErr; i += 500) {
+    const { data, error } = await wh.from('rank_watch_items').insert(todo.slice(i, i + 500).map(w => ({ user_id: p.userId, url: w.url, mid: w.mid, mid_type: w.type, keyword: w.keyword, group_name: w.group, memo: w.memo, sort_order: (so += 100) }))).select('id,keyword,mid,mid_type,url,user_id');
+    if (error) insErr = needSql(error.message); else ins.push(...(data ?? [])); }
+  if (!ins.length) return { ok: false, msg: '등록 실패: ' + insErr, n: 0 };
+  let first = '';
+  try { const c = await check(ins.map((w: any) => ({ ...w, title: null, store: null, image_url: null }) as WatchRow), 20000); const left = ins.length - (c.n ?? 0);
+    first = (c.n ? ` · 첫 순위 ${c.n}건 조회` : '') + (left > 0 ? ` · 남은 ${left}건은 5분마다 이어서 조회됩니다 (10~19시)` : '');
+    if (left > 0) await wh.from('ai_settings').upsert({ key: 'rankwatch_slot_done', value: '', updated_at: new Date().toISOString() }, { onConflict: 'key' });   // 이번 회차가 이미 끝났어도 새로 넣은 건을 자동 조회가 이어서 돌게
+  } catch { first = ' · 첫 순위는 자동 조회나 「재체크」로';
+    try { await wh.from('ai_settings').upsert({ key: 'rankwatch_slot_done', value: '', updated_at: new Date().toISOString() }, { onConflict: 'key' }); } catch { /* 다음 회차에 조회된다 */ } }
+  const prods = new Set(ins.map((w: any) => `${w.mid_type}|${w.mid}`)).size;
+  return { ok: true, n: ins.length, msg: `${ins.length}개 등록 (상품 ${prods}개)${first}${dup ? ` · 이미 있던 ${dup}개 제외` : ''}${badUrl ? ` · 주소를 읽지 못한 ${badUrl}줄 제외` : ''}${insErr ? ` · 일부는 등록하지 못했습니다(${insErr}) — 같은 내용을 다시 넣으면 빠진 것만 들어갑니다` : ''}` };
 }
 export async function setWatchGroup(ids: string[], group: string): Promise<{ ok: boolean; msg: string }> {
   const g = group.trim() && group.trim() !== GROUP_NONE ? group.trim() : null; const { error } = await supabaseAdmin().from('rank_watch_items').update({ group_name: g }).in('id', ids);

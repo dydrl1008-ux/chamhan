@@ -5,8 +5,9 @@ import { useRouter } from 'next/navigation';
 import { notify } from '@/components/Toast';
 import { Empty } from '@/components/ui';
 import { fmtKST } from '@/lib/date/kst';
-import { toggleGroupStar, recheck, addItems, moveGroup, removeItems, reorder, addGroup, removeGroup } from './actions';
+import { toggleGroupStar, recheck, addItems, addBulk, moveGroup, removeItems, reorder, addGroup, removeGroup } from './actions';
 import type { WatchRow, HistPt } from '@/lib/rankWatch';
+import { parseBulk, BULK_MAX } from '@/lib/rankWatchBulk';
 
 type Props = { me: { id: string; name: string; role: string }; people: { user_id: string; name: string }[]; sel: string; rows: WatchRow[]; hist: Record<string, HistPt[]>; stars: string[]; emptyGroups?: string[]; err: string; lastRun?: string };
 
@@ -27,6 +28,12 @@ export default function RankWatchClient({ lastRun, me, people, sel, rows, hist, 
   const [gOpen, setGOpen] = useState(false); const [gName, setGName] = useState(''); const [preGroup, setPreGroup] = useState('');
   const mkGroup = async () => { setBusy(true); const x = await addGroup(gName); setBusy(false); notify(x.msg, x.ok ? 'ok' : 'bad'); if (x.ok) { setGOpen(false); setPreGroup(gName.trim()); setGName(''); setAddOpen(true); r.refresh(); } };
   const add = async (fd: FormData) => { setBusy(true); const x = await addItems(fd); setBusy(false); notify(x.msg, x.ok ? 'ok' : 'bad', 6000); if (x.ok) { setAddOpen(false); r.refresh(); } };
+  // 대량 등록 — 엑셀·시트에서 붙여 넣은 줄을 화면에서 먼저 읽어 보여 주고, 확인 뒤 한 번에 등록한다
+  const [bulkOpen, setBulkOpen] = useState(false); const [bulkText, setBulkText] = useState(''); const parsed = useMemo(() => parseBulk(bulkText), [bulkText]);
+  const bulk = async () => { if (busy || !parsed.rows.length || parsed.items > BULK_MAX) return; setBusy(true);
+    try { const x = await addBulk(parsed.rows.map(({ group, url, keywords, memo }) => ({ group, url, keywords, memo }))); notify(x.msg, x.ok ? 'ok' : 'bad', 10000); if (x.ok) { setBulkOpen(false); setBulkText(''); } r.refresh(); }
+    catch (e: any) { notify(`요청이 실패했습니다. 다시 눌러 주세요 — 이미 들어간 건은 건너뜁니다. (${String(e?.message ?? e).slice(0, 100)})`, 'bad', 10000); r.refresh(); }
+    finally { setBusy(false); } };
   const move = async (id: string, g: string) => { setBusy(true); const x = await moveGroup([id], g); setBusy(false); notify(x.msg, x.ok ? 'ok' : 'bad'); if (x.ok) { setMv(null); r.refresh(); } };
   const del = async (w: WatchRow) => { if (!confirm(`${w.keyword} (${w.store ?? ''}) 순위 체크에서 삭제할까요?`)) return; setBusy(true); const x = await removeItems([w.id]); setBusy(false); notify(x.msg, x.ok ? 'ok' : 'bad'); if (x.ok) r.refresh(); };
   const star = async (g: string, on: boolean) => { const x = await toggleGroupStar(g, on); notify(x.msg, x.ok ? 'ok' : 'bad'); if (x.ok) r.refresh(); };
@@ -70,8 +77,9 @@ export default function RankWatchClient({ lastRun, me, people, sel, rows, hist, 
           {slotIso && rows.length > 0 && <div style={{ fontSize: 12.5, marginTop: 3, fontWeight: 600, color: slotDone >= rows.length ? '#079455' : '#B54708' }}>{kHm < '14:00' ? '10시' : '14시'} 회차 {slotDone} / {rows.length} 조회됨{slotDone < rows.length ? ' — 5분마다 이어서 조회 중' : ''}</div>}
           {me.role !== 'staff' && lastRun && <div style={{ fontSize: 11.5, color: '#98A2B3', marginTop: 2 }}>자동 조회 마지막 실행: {fmtKST(lastRun.slice(0, 24))} · {lastRun.slice(25)}</div>}</div>
         {me.role !== 'staff' && people.length > 1 && <select value={sel} onChange={e => r.push(`/rank-watch?u=${e.target.value}`)} style={{ width: 'auto', minHeight: 38, borderRadius: 10 }}>{people.map(p => <option key={p.user_id} value={p.user_id}>{p.name}</option>)}</select>}
-        {myLink && isMe && <><button type="button" onClick={() => { setGOpen(v => !v); setAddOpen(false); }} style={{ ...mini, padding: '9px 16px', fontSize: 13.5, borderRadius: 10 }}>{gOpen ? '닫기' : '업체 추가'}</button>
-          <button type="button" onClick={() => { setAddOpen(v => !v); setGOpen(false); }} style={{ border: 0, background: '#101828', color: '#fff', borderRadius: 10, padding: '10px 18px', fontSize: 13.5, fontWeight: 700, cursor: 'pointer' }}>{addOpen ? '닫기' : '+ 상품 추가'}</button></>}
+        {myLink && isMe && <><button type="button" onClick={() => { setGOpen(v => !v); setAddOpen(false); setBulkOpen(false); }} style={{ ...mini, padding: '9px 16px', fontSize: 13.5, borderRadius: 10 }}>{gOpen ? '닫기' : '업체 추가'}</button>
+          <button type="button" onClick={() => { setBulkOpen(v => !v); setAddOpen(false); setGOpen(false); }} style={{ ...mini, padding: '9px 16px', fontSize: 13.5, borderRadius: 10 }}>{bulkOpen ? '닫기' : '대량 등록'}</button>
+          <button type="button" onClick={() => { setAddOpen(v => !v); setGOpen(false); setBulkOpen(false); }} style={{ border: 0, background: '#101828', color: '#fff', borderRadius: 10, padding: '10px 18px', fontSize: 13.5, fontWeight: 700, cursor: 'pointer' }}>{addOpen ? '닫기' : '+ 상품 추가'}</button></>}
       </div>
       {err && <div className="err">순위 체크 목록을 읽지 못했습니다: {err}</div>}
       {gOpen && <form onSubmit={e => { e.preventDefault(); mkGroup(); }} style={{ border: '1px solid #E9EDF3', borderRadius: 14, padding: 16, background: '#fff', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}><b style={{ fontSize: 13.5 }}>업체 추가</b><input value={gName} onChange={e => setGName(e.target.value)} placeholder="업체명 (예: 올포홈)" style={{ width: 260, minHeight: 38 }} autoFocus /><button type="submit" className="btn" disabled={busy || !gName.trim()}>추가</button><span style={{ fontSize: 12, color: '#98A2B3' }}>추가하면 바로 그 업체로 상품 등록 칸이 열립니다</span></form>}
@@ -82,6 +90,19 @@ export default function RankWatchClient({ lastRun, me, people, sel, rows, hist, 
         <label style={{ display: 'grid', gap: 5 }}><span style={{ fontSize: 12.5, color: '#475467', fontWeight: 600 }}>메모 (선택)</span><input name="memo" placeholder="리워드 11월 · 담당 OO" /></label>
         <div style={{ alignSelf: 'end', display: 'flex', gap: 10, alignItems: 'center' }}><button type="submit" disabled={busy} style={{ border: 0, background: '#101828', color: '#fff', borderRadius: 10, padding: '11px 22px', fontWeight: 700, cursor: 'pointer' }}>{busy ? '등록·조회 중…' : '등록'}</button><span style={{ fontSize: 12, color: '#98A2B3' }}>등록하면 첫 순위를 바로 조회합니다</span></div>
       </form>}
+      {bulkOpen && <div style={{ border: '1px solid #E9EDF3', borderRadius: 14, padding: 16, background: '#fff', display: 'grid', gap: 10 }}>
+        <div><b style={{ fontSize: 13.5 }}>대량 등록</b>
+          <div style={{ fontSize: 12.5, color: '#667085', marginTop: 4, lineHeight: 1.6 }}>엑셀·시트에서 <b style={{ color: '#344054' }}>업체 | 상품 URL | 키워드 | 메모</b> 순서로 복사해 아래에 붙여 넣으세요. 한 줄이 상품 하나이고, 키워드는 한 칸에 쉼표로 여러 개 적습니다. 메모는 없어도 됩니다. 이미 등록된 상품·키워드는 건너뜁니다.</div></div>
+        <textarea rows={8} value={bulkText} onChange={e => setBulkText(e.target.value)} placeholder={'올포홈\thttps://smartstore.naver.com/allforhome/products/1234567890\t어린이집네임택, 네임스티커\t리워드 12월\n올포홈\thttps://search.shopping.naver.com/catalog/9876543210\t이름표'} style={{ whiteSpace: 'pre', overflowX: 'auto', fontSize: 13 }} />
+        {bulkText.trim() && <div style={{ display: 'grid', gap: 6, fontSize: 13 }}>
+          <div><b>상품 {parsed.rows.length.toLocaleString()}개 · 키워드 {parsed.items.toLocaleString()}개</b>{parsed.bad.length > 0 && <span style={{ color: '#B42318', fontWeight: 700, marginLeft: 10 }}>읽지 못한 줄 {parsed.bad.length}개</span>}{parsed.items > BULK_MAX && <span style={{ color: '#B42318', fontWeight: 700, marginLeft: 10 }}>한 번에 {BULK_MAX.toLocaleString()}개까지입니다 — 나눠서 넣어 주세요</span>}</div>
+          {parsed.rows.slice(0, 5).map(x => <div key={x.line} style={{ display: 'flex', gap: 8, color: '#475467', fontSize: 12.5, minWidth: 0 }}><b style={{ color: '#101828', flex: 'none', maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.group || '(미분류)'}</b><span style={{ flex: 'none', color: '#98A2B3' }}>{(x.url.match(/\/(products|catalog)\/\d+/i) ?? [''])[0]}</span><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.keywords.join(', ')}</span></div>)}
+          {parsed.rows.length > 5 && <div style={{ fontSize: 12, color: '#98A2B3' }}>… 외 {parsed.rows.length - 5}개</div>}
+          {parsed.bad.slice(0, 8).map((b, i) => <div key={i} style={{ color: '#B42318', fontSize: 12.5 }}>{b.line}번째 줄 — {b.why}: {b.text}</div>)}
+          {parsed.bad.length > 8 && <div style={{ fontSize: 12, color: '#B42318' }}>… 외 {parsed.bad.length - 8}줄</div>}
+        </div>}
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}><button type="button" disabled={busy || !parsed.rows.length || parsed.items > BULK_MAX} onClick={bulk} style={{ border: 0, background: busy || !parsed.rows.length || parsed.items > BULK_MAX ? '#98A2B3' : '#101828', color: '#fff', borderRadius: 10, padding: '11px 22px', fontWeight: 700, cursor: 'pointer' }}>{busy ? '등록 중…' : parsed.rows.length ? `키워드 ${parsed.items.toLocaleString()}개 등록` : '등록'}</button><span style={{ fontSize: 12, color: '#98A2B3' }}>첫 순위는 일부만 바로 조회하고, 나머지는 5분마다 이어서 조회합니다 (10~19시)</span></div>
+      </div>}
       {(myLink || !isMe) && <>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10 }}>
           <Stat l="모니터링 상품 수" v={rows.length} sub={`업체 ${new Set(rows.map(w => w.group)).size}곳 · 키워드 ${new Set(rows.map(w => w.keyword)).size}개`} />
