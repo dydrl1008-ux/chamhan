@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { notify } from '@/components/Toast';
 import { Section, Status, Empty } from '@/components/ui';
-import { plTest, plContacts, plDbMatch } from './actions';
+import { plTest, plContacts, plDbMatch, plFtc } from './actions';
 import type { SiteContact } from '@/lib/siteContact';
 type R = Extract<Awaited<ReturnType<typeof plTest>>, { ok: true }>;
 const KINDS = ['홈페이지', '블로그', '플레이스', '스토어'] as const;
@@ -22,16 +22,32 @@ export default function Client() {
       const x = await plContacts(part.map(a => a.url)); if (!x.ok) { notify(x.msg, 'bad', 7000); break; }
       x.list.forEach((c, k) => { acc[part[k].adId] = c; if (c.ok) found++; }); setCt({ ...acc });
     }
+    // 2단계: 공정위 파일 — 못 읽은 홈페이지·스토어는 도메인으로, 사업자번호만 있고 전화 없는 곳은 사업자번호로
+    setCtBusy('공정위 데이터'); let ftcFound = 0;
+    {
+      const needUrl = r.ads.filter(a => !a.big && !acc[a.adId]?.ok);
+      const needBiz = r.ads.filter(a => !a.big && acc[a.adId]?.ok && acc[a.adId].biz && !acc[a.adId].phones.length);
+      const z = await plFtc(needUrl.map(a => a.url), needBiz.map(a => acc[a.adId].biz));
+      if (!z.ok) notify(z.msg, 'bad', 7000);
+      else {
+        needUrl.forEach(a => { const v = z.byUrl[a.url]; if (!v || !(v.phone || v.email || v.brno)) return; ftcFound++;
+          acc[a.adId] = { url: a.url, ok: true, phones: v.phone ? [v.phone] : [], mobile: '', email: v.email, biz: v.brno.replace(/^(\d{3})(\d{2})(\d{5})$/, '$1-$2-$3'), company: v.company, ceo: v.ceo, tongsin: v.mll_no, from: '공정위 데이터 (도메인)' + (v.phone ? '' : ' · 전화는 가려져 있음'), tried: 0 }; });
+        needBiz.forEach(a => { const c = acc[a.adId]; const v = z.byBrno[c.biz.replace(/\D/g, '')]; if (!v?.phone && !v?.email) return; ftcFound++;
+          acc[a.adId] = { ...c, phones: v.phone ? [v.phone] : c.phones, email: c.email || v.email, from: c.from + ' + 공정위 데이터 (사업자번호)' }; });
+      }
+      setCt({ ...acc });
+    }
     setCtBusy('우리 DB 매칭');
-    const rest = r.ads.filter(a => !a.big && !acc[a.adId]?.ok); let dbFound = 0;
+    const rest = r.ads.filter(a => !a.big && !(acc[a.adId]?.ok && acc[a.adId].phones.length)); let dbFound = 0;
     if (rest.length) {
       const y = await plDbMatch([...new Set(rest.map(a => a.site))]);
       if (!y.ok) notify(y.msg, 'bad', 7000);
       else rest.forEach(a => { const v = y.found[a.site]; if (!v) return; dbFound++;
-        acc[a.adId] = { url: a.url, ok: true, phones: v.phone ? [v.phone] : [], mobile: v.phone?.startsWith('010') ? v.phone : '', email: v.email, biz: v.biz, company: '', ceo: '', tongsin: '', from: `우리 DB · ${v.src}`, tried: 0 }; });
+        const c = acc[a.adId]; acc[a.adId] = c?.ok ? { ...c, phones: v.phone ? [v.phone, ...c.phones] : c.phones, email: c.email || v.email, from: `${c.from} + 우리 DB · ${v.src}` }
+          : { url: a.url, ok: true, phones: v.phone ? [v.phone] : [], mobile: v.phone?.startsWith('010') ? v.phone : '', email: v.email, biz: v.biz, company: '', ceo: '', tongsin: '', from: `우리 DB · ${v.src}`, tried: 0 }; });
       setCt({ ...acc });
     }
-    setCtBusy(''); notify(`홈페이지 ${todo.length}곳 중 ${found}곳 · 우리 DB에서 ${dbFound}곳 더 찾음`, 'ok', 7000);
+    setCtBusy(''); notify(`홈페이지 ${todo.length}곳 중 ${found}곳 · 공정위 데이터 ${ftcFound}곳 · 우리 DB ${dbFound}곳 더 찾음`, 'ok', 8000);
   };
   const run = async () => {
     if (!q.trim() || busy) return; setBusy(true); const x = await plTest(q, pages); setBusy(false);
@@ -47,6 +63,7 @@ export default function Client() {
       <input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') run(); }} placeholder="키워드 (예: 재가센터)" style={{ flex: '1 1 260px' }} />
       <select value={pages} onChange={e => setPages(Number(e.target.value))}>{[1, 2, 3, 5, 7, 10].map(n => <option key={n} value={n}>최대 {n}페이지</option>)}</select>
       <button className="btn" onClick={run} disabled={busy || !q.trim()}>{busy ? '읽는 중…' : '광고주 가져오기'}</button>
+      <a className="btn ghost sm" href="/cpc-test/ftc">공정위 파일 올리기</a>
     </div>
 
     {r && <Section title="서버 접속 결과" sub={`${new Date(r.at).toLocaleTimeString('ko-KR')} · 총 ${(r.ms / 1000).toFixed(1)}초`}>
