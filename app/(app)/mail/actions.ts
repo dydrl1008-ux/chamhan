@@ -54,7 +54,7 @@ export async function loadCandidates(keyword: string): Promise<R<{ rows: Candida
   const { days } = await settings();
   const { data, error } = await supabaseAdmin().rpc('mail_candidates_json', { p_keyword: keyword.trim(), p_days: days });   // jsonb — 1,000행 상한 없음
   if (error) return { ok: false, msg: error.message };
-  return { ok: true, msg: '', rows: ((data ?? []) as Candidate[]).filter(c => !c.manual_only) };   // 수동 전용(추출기 CSV) 대상은 메일 발송 화면에 안 보임
+  return { ok: true, msg: '', rows: (data ?? []) as Candidate[] };   // 추출기 CSV 로 올린 대상도 같이 보인다 (2026-12-09 — 그 전엔 수동 발송 엑셀 전용이라 이 화면에서 숨겼다)
 }
 
 /** 3단계 미리보기용 제안서 (키워드 시장 분석, 대상 업체 없음) — 시크릿 지수 오늘 데이터 */
@@ -233,14 +233,14 @@ export async function manualExport(i: { keyword: string; n: number; owner: strin
     const [s1, b1] = f(i.tpl), [s2, b2] = f(i.tplB), [s3, b3] = f(i.tplC);
     rows.push({ no: no++, store: c.store_name, email: em, keyword: kw, rank: v.순위, subject: s1, body: b1, subjectB: s2, bodyB: b2, subjectC: s3, bodyC: b3, link: v.제안서링크, unsub: v.수신거부링크 });
   }
-  // 뽑은 대상을 '수동 발송'으로 기록 — 재발송 금지 기간 동안 다시 뽑히지 않고, 자동 발송에서도 같은 업체가 빠진다 (실제로 보냈는지는 워크허브가 알 수 없으므로 '뽑은 시점'을 발송으로 본다)
+  // 뽑은 대상을 '수동 발송'으로 기록 — 재발송 금지 기간 동안 다시 뽑히지 않는다 (실제로 보냈는지는 워크허브가 알 수 없으므로 '뽑은 시점'을 발송으로 본다). 2026-12-09 부터 직원 자동 발송은 이 '수동 엑셀' 기록을 세지 않는다 (0126 SQL)
   const now = new Date().toISOString(); let rec = '';
   const { error: qe } = await sb.from('mail_queue').insert(picks.map((c, x) => ({ sender_id: me.id, target_id: c.id, to_email: c.email.toLowerCase(), store_name: c.store_name || '', keyword: kw, subject: rows[x]?.subject ?? '', body: '', proposal_code: code, status: 'sent', error: MANUAL_MARK, queued_at: now, sent_at: now })));
   if (qe) rec = ` (기록 실패: ${qe.message.slice(0, 50)} — 다음에 다시 뽑힐 수 있음)`;
   return { ok: true, msg: `${kw} ${rows.length}건${rec}`, rows };
 }
 
-/** 예전에 받은 수동 엑셀(기록 기능 이전에 뽑은 것)을 발송 기록으로 넣는다 — 다음 뽑기·자동 발송에서 재발송 금지 기간 동안 빠지게. 화면이 2,000행씩 나눠 부른다 */
+/** 예전에 받은 수동 엑셀(기록 기능 이전에 뽑은 것)을 발송 기록으로 넣는다 — 다음 뽑기에서 재발송 금지 기간 동안 빠지게 (직원 자동 발송은 수동 기록을 세지 않는다). 화면이 2,000행씩 나눠 부른다 */
 export async function recordManualSent(rows: { email: string; store?: string; keyword?: string }[]): Promise<R<{ n: number }>> {
   const me = await getProfile(); if (!me || !isHeadOnly(me)) return { ok: false, msg: '총괄만' };
   const seen = new Set<string>(); const clean: { email: string; store: string; keyword: string }[] = [];
@@ -253,7 +253,8 @@ export async function recordManualSent(rows: { email: string; store?: string; ke
   }
   return { ok: true, msg: '', n: clean.length };
 }
-/** 추출기 CSV → 메일 대상(수동 전용). 화면이 1,000행씩 나눠 부른다. 기존 업체와 겹치면 일반 대상 그대로 두고 키워드만 더해짐 */
+/** 추출기 CSV → 메일 대상. 화면이 1,000행씩 나눠 부른다. 기존 업체와 겹치면 그대로 두고 키워드만 더해짐.
+ *  manual_only 표시는 그대로 붙지만(추출기에서 온 대상이라는 표시), 2026-12-09 부터 직원 자동 발송에도 나온다 */
 export async function importManualTargets(rows: { store_name: string; store_url?: string; keyword?: string; email: string; phone?: string }[]): Promise<R<{ added: number; updated: number; skipped: number }>> {
   const me = await getProfile(); if (!me || !isHeadOnly(me)) return { ok: false, msg: '총괄만' };
   const clean = (rows ?? []).slice(0, 1000).map(r => ({ store_name: String(r.store_name ?? '').trim().slice(0, 100), store_url: String(r.store_url ?? '').trim().slice(0, 300), product_url: '', keyword: String(r.keyword ?? '').trim().slice(0, 60),

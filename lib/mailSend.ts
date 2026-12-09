@@ -9,7 +9,9 @@ import { autoPrepareV3 } from '@/lib/pv3Tasks';
 import { hasPages, PV3_PAGES, PV3_STORE_PAGES, PV3_COMMON_PAGES, PV3_DESIGN, type Pv3Img } from '@/lib/proposalV3';
 type R<T = {}> = { ok: boolean; msg: string } & Partial<T>;
 
-export type Candidate = { id: number; store_name: string; store_url: string; email: string; phone: string; rank_now: number | null; review_cnt: number | null; optout: boolean; replied: boolean; ours: string | null; interest: string | null; recent_by: string | null; recent_at: string | null; manual_only?: boolean };
+// recent_by·recent_at = 금지 기간 안의 모든 발송 기록(수동 발송 엑셀로 뽑은 것 포함 — 수동 뽑기가 다시 뽑지 않을 때 봄)
+// auto_by·auto_at     = 그중 '수동 엑셀' 표시가 없는 기록만(0126 SQL 이후에 옴 — 직원 자동 발송은 이것만 봄)
+export type Candidate = { id: number; store_name: string; store_url: string; email: string; phone: string; rank_now: number | null; review_cnt: number | null; optout: boolean; replied: boolean; ours: string | null; interest: string | null; recent_by: string | null; recent_at: string | null; manual_only?: boolean; auto_by?: string | null; auto_at?: string | null };
 export type AgentItem = { id: number; to: string; subject: string; body: string; message_id: string; store: string; html?: string };   // html 있으면 SNS_Manager 가 그걸 HTML 파트로 (제안서 v3 이미지 인라인)
 export type AgentJob = { job_id: string; sender_email: string; password: string; sender_name: string; items: AgentItem[]; gap_sec: number; callback_url: string; callback_token: string };
 
@@ -21,7 +23,11 @@ export async function settings() {
 export const kstDayStart = () => { const d = new Date(Date.now() + 9 * 3600_000); d.setUTCHours(0, 0, 0, 0); return new Date(d.getTime() - 9 * 3600_000).toISOString(); };
 export const siteBase = () => (process.env.NEXT_PUBLIC_SITE_URL || 'https://chamhan.vercel.app').replace(/\/$/, '');
 export const linkBase = () => (process.env.NEXT_PUBLIC_PROPOSAL_URL || process.env.NEXT_PUBLIC_SITE_URL || 'https://chamhan.vercel.app').replace(/\/$/, '');
-export const eligible = (c: Candidate) => !!c.email && !c.optout && !c.replied && !c.ours && !c.interest && !c.recent_by && !c.manual_only;   // manual_only = 추출기 CSV 로 올린 수동 전용 대상 (자동 발송 제외)
+/** 직원 자동 발송 기준의 '금지 기간 안에 보낸 사람·시각'. 수동 발송 엑셀로 뽑은 기록은 자동 발송을 막지 않는다 (2026-12-09 — 수동 발송에는 금지 기간을 적용하지 않기로 함).
+ *  0126 SQL 을 아직 안 돌렸으면 auto_by 가 안 오므로 예전처럼 모든 기록(recent_by)으로 본다 */
+export const autoRecent = (c: Candidate): { by: string | null; at: string | null } => c.auto_by !== undefined ? { by: c.auto_by ?? null, at: c.auto_at ?? null } : { by: c.recent_by, at: c.recent_at };
+// 2026-12-09: 추출기 CSV 로 올린 대상(manual_only)도 자동 발송에 넣는다 — 그 전(2026-11-17~)엔 「수동 발송 엑셀」 전용이었다. manual_only 열은 '어디서 들어온 대상인지' 표시로만 남는다
+export const eligible = (c: Candidate) => !!c.email && !c.optout && !c.replied && !c.ours && !c.interest && !autoRecent(c).by;
 
 /** 제안서 v3 이미지: 업체별 장 + 키워드 공통 장이 현재 디자인 버전으로 다 있어야 발송 가능. urls = 1~N장 순서 */
 export async function v3ImagesFor(keyword: string, targetIds: number[]): Promise<Map<number, { storeId: number; urls: string[] }>> {
@@ -65,7 +71,7 @@ export async function prepareCore(me: { id: string; name: string }, i: { keyword
     if (c.replied) { skipped.push(`${c.store_name}: 회신한 업체`); continue; }
     if (c.ours) { skipped.push(`${c.store_name}: ${c.ours}`); continue; }
     if (c.interest) { skipped.push(`${c.store_name}: ${c.interest} 고객`); continue; }
-    if (c.recent_by) { skipped.push(`${c.store_name}: ${c.recent_by} ${days}일 내 발송`); continue; }
+    const rb = autoRecent(c).by; if (rb) { skipped.push(`${c.store_name}: ${rb} ${days}일 내 발송`); continue; }
     picks.push(c);
   }
   let v3map = i.v3 ? await v3ImagesFor(kw, picks.map(c => c.id)) : null; let v3msg = '';

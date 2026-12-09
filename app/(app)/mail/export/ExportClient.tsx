@@ -118,13 +118,13 @@ export default function ExportClient({ owner: o0, phone: p0 }: { owner: string; 
         }
       }
       if (!all.length) { notify('메일 주소가 든 열(메일주소·이메일)을 찾지 못했습니다', 'bad'); return; }
-      if (!confirm(`메일 주소 ${all.length.toLocaleString()}개를 '수동 엑셀' 발송 기록으로 넣습니다.\n지금부터 ${days}일 동안 수동 뽑기·자동 발송에서 빠집니다. 진행할까요?`)) return;
+      if (!confirm(`메일 주소 ${all.length.toLocaleString()}개를 '수동 엑셀' 발송 기록으로 넣습니다.\n지금부터 ${days}일 동안 수동 뽑기에서 빠집니다 (직원 자동 발송은 수동 기록을 세지 않습니다). 진행할까요?`)) return;
       let done = 0;
       for (let i = 0; i < all.length; i += 2000) { setUpBusy(`기록 중 ${done.toLocaleString()}/${all.length.toLocaleString()}`); const r = await recordManualSent(all.slice(i, i + 2000)); if (!r.ok) { notify(`${done.toLocaleString()}개까지 넣고 멈춤 — ${r.msg}`, 'bad'); return; } done += r.n ?? 0; }
       notify(`${done.toLocaleString()}개 기록됨 — ${days}일 동안 다시 뽑히지 않습니다`, 'ok'); setLog(l => [...l, `이미 보낸 엑셀 ${done.toLocaleString()}개를 발송 기록에 넣었습니다 (금지 기간 ${days}일)`]);
     } catch (e: any) { notify('엑셀 읽기 실패: ' + String(e?.message ?? e).slice(0, 80), 'bad'); } finally { setUpBusy(''); }
   };
-  // 추출기 CSV 올리기 — 메일 대상에 '수동 전용'으로 추가 (자동 발송에는 안 나옴)
+  // 추출기 CSV 올리기 — 메일 대상에 추가 (2026-12-09 부터 수동 뽑기와 직원 자동 발송 양쪽에 나옴. 그 전엔 수동 전용)
   const [impBusy, setImpBusy] = useState('');
   const uploadTargets = async (files: FileList | null) => {
     if (!files?.length || impBusy) return; setImpBusy('읽는 중…');
@@ -145,7 +145,7 @@ export default function ExportClient({ owner: o0, phone: p0 }: { owner: string; 
         }
       }
       if (!all.length && !contacts.length) { notify(`올릴 수 있는 행이 없습니다 (이메일 없음 ${noMail} · 영업금지 ${banned})`, 'bad'); return; }
-      if (!confirm(`메일 대상(수동 전용) ${all.length.toLocaleString()}행 · 키워드 콜 리스트 ${contacts.length.toLocaleString()}행을 넣습니다 (영업금지 ${banned} 제외 · 이메일 없는 ${noMail}행은 콜 리스트에만).\n수동 뽑기에만 나오고 직원 자동 발송에는 안 나옵니다. 진행할까요?`)) return;
+      if (!confirm(`메일 대상 ${all.length.toLocaleString()}행 · 키워드 콜 리스트 ${contacts.length.toLocaleString()}행을 넣습니다 (영업금지 ${banned} 제외 · 이메일 없는 ${noMail}행은 콜 리스트에만).\n수동 뽑기와 직원 자동 발송 양쪽에 나옵니다. 진행할까요?`)) return;
       let add = 0, upd = 0, skip = 0, done = 0;
       for (let i = 0; i < all.length; i += 1000) { setImpBusy(`넣는 중 ${done.toLocaleString()}/${all.length.toLocaleString()}`); const r = await importManualTargets(all.slice(i, i + 1000)); if (!r.ok) { notify(`${done.toLocaleString()}행까지 넣고 멈춤 — ${r.msg}`, 'bad'); return; } add += r.added ?? 0; upd += r.updated ?? 0; skip += r.skipped ?? 0; done += Math.min(1000, all.length - i); }
       let cAdd = 0, cUpd = 0, cErr = '';
@@ -195,7 +195,7 @@ export default function ExportClient({ owner: o0, phone: p0 }: { owner: string; 
     const { owner: fOwner, phone: fPhone, basic: fBasic, rec: fRec, kakao: fKakao, onlyA: fOnlyA, imgMode: fImg, tpl: fTpl, tplB: fTplB, tplC: fTplC } = F;
     if (!plan?.length) return notify('먼저 「대상 확인」', 'bad');
     const CH = rs ? rs.ch : Math.max(1, Math.min(200, Math.round(Number(chunk) || 10))); const parts = Math.ceil(plan.length / CH); const baseDone = rs ? rs.done : 0; const allParts = rs ? rs.parts : parts;
-    if (!rs && !confirm(`${plan.reduce((a, p) => a + p.n, 0)}건을 뽑습니다 — 키워드 ${CH}개마다 묶음 하나씩(총 ${parts}개) 바로 저장됩니다.\n뽑은 대상은 발송 내역에 '수동 엑셀'로 기록되어, 재발송 금지 기간 동안 다시 뽑히지 않고 자동 발송에서도 빠집니다. 진행할까요?`)) return;
+    if (!rs && !confirm(`${plan.reduce((a, p) => a + p.n, 0)}건을 뽑습니다 — 키워드 ${CH}개마다 묶음 하나씩(총 ${parts}개) 바로 저장됩니다.\n뽑은 대상은 발송 내역에 '수동 엑셀'로 기록되어, 재발송 금지 기간 동안 다시 뽑히지 않습니다 (직원 자동 발송은 수동 기록을 세지 않습니다). 진행할까요?`)) return;
     setBusy(true); setResume(null); let no = rs ? rs.no : 1; const lg: string[] = []; const d = rs ? rs.d : ymd(); const pad = (n: number) => String(n).padStart(String(allParts).length < 2 ? 2 : String(allParts).length, '0');
     const state = (rest: { keyword: string; n: number }[], inflight: string[], done: number, auto = false): Resume => ({ at: Date.now(), rest, inflight, since: new Date().toISOString(), no, done, parts: allParts, d, ch: CH, auto, form: F });
     if (rs) { lg.push(`↻ 이어서 뽑기 — 남은 키워드 ${plan.length}개 (묶음 ${baseDone + 1}/${allParts}부터)`); setLog([...lg]);
@@ -287,13 +287,13 @@ export default function ExportClient({ owner: o0, phone: p0 }: { owner: string; 
         {plan && <span className="help">키워드 {plan.length}개 · {plan.reduce((a, p) => a + p.n, 0)}건</span>}
       </div>
       <div className="card" style={{ display: 'grid', gap: 8 }}>
-        <b style={{ fontSize: 13 }}>추출기 CSV 올리기 (수동 전용 메일 대상 + 키워드 콜 리스트)</b>
-        <div className="help">추출기에서 받은 CSV·엑셀(여러 개 가능)을 올리면 메일 대상에 '수동 전용'으로 들어갑니다. 수동 뽑기에만 나오고 직원 자동 발송에는 안 나옵니다. 이미 있는 업체는 그대로 두고 키워드만 더합니다. 필요한 열: 키워드 · 스토어명 · 이메일 (스토어 링크 · 전화번호는 있으면 같이).</div>
+        <b style={{ fontSize: 13 }}>추출기 CSV 올리기 (메일 대상 + 키워드 콜 리스트)</b>
+        <div className="help">추출기에서 받은 CSV·엑셀(여러 개 가능)을 올리면 메일 대상에 들어갑니다. 수동 뽑기와 직원 자동 발송 양쪽에 나옵니다 (수동으로 뽑은 기록은 자동 발송을 막지 않습니다). 이미 있는 업체는 그대로 두고 키워드만 더합니다. 필요한 열: 키워드 · 스토어명 · 이메일 (스토어 링크 · 전화번호는 있으면 같이).</div>
         <div><label className="btn ghost" style={{ cursor: impBusy ? 'default' : 'pointer' }}>{impBusy || 'CSV 올리기 (.csv / .xlsx)'}<input type="file" accept=".csv,.xlsx,.xls" multiple hidden disabled={!!impBusy || busy} onChange={e => { const f = e.target.files; uploadTargets(f).finally(() => { e.target.value = ''; }); }} /></label></div>
       </div>
       <div className="card" style={{ display: 'grid', gap: 8 }}>
         <b style={{ fontSize: 13 }}>이미 보낸 엑셀 올리기 · 재발송 금지 기간</b>
-        <div className="help">예전에 받아서 이미 보낸 엑셀(여러 개 가능)을 올리면, 그 안의 메일 주소가 발송 기록으로 들어가 다음 뽑기와 자동 발송에서 빠집니다. 금지 기간은 올린 시점부터 셉니다.</div>
+        <div className="help">예전에 받아서 이미 보낸 엑셀(여러 개 가능)을 올리면, 그 안의 메일 주소가 발송 기록으로 들어가 다음 뽑기에서 빠집니다 (직원 자동 발송은 수동 기록을 세지 않습니다). 금지 기간은 올린 시점부터 셉니다.</div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
           <label className="btn ghost" style={{ cursor: upBusy ? 'default' : 'pointer' }}>{upBusy || '엑셀 올리기 (.xlsx)'}<input type="file" accept=".xlsx,.xls,.csv" multiple hidden disabled={!!upBusy || busy} onChange={e => { const f = e.target.files; uploadSent(f).finally(() => { e.target.value = ''; }); }} /></label>
           <span className="help">재발송 금지 기간</span>

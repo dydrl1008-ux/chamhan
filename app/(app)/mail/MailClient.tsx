@@ -45,8 +45,10 @@ export default function MailClient({ me, accounts, tpl, hist, teamHist = [], bas
   const [v3st, setV3st] = useState<Awaited<ReturnType<typeof v3StatusOf>>>(null); const [pendTest, setPendTest] = useState(false); const [camps, setCamps] = useState<Campaign[]>([]); const [agentAuto, setAgentAuto] = useState<{ enabled: boolean; last: string; msg: string } | null>(null);
   const loadCamps = async () => { const x = await listCampaigns(); if (x.ok) setCamps(x.rows!); };
 
-  const eligible = (c: Candidate) => !!c.email && !c.optout && !c.replied && !c.ours && !c.interest && !c.recent_by;
-  const reason = (c: Candidate) => !c.email ? '이메일 없음' : c.optout ? '수신거부' : c.replied ? '회신 업체' : c.ours ? c.ours : c.interest ? `${c.interest} 고객` : c.recent_by ? `${c.recent_by} ${c.recent_at ? fmtKST(c.recent_at) : ''} 발송` : '';
+  // 금지 기간 안에 보낸 사람·시각 — 수동 발송 엑셀로 뽑은 기록은 세지 않는다 (auto_by 는 0126 SQL 이후에 옴. 없으면 예전처럼 모든 기록)
+  const recent = (c: Candidate) => c.auto_by !== undefined ? { by: c.auto_by ?? null, at: c.auto_at ?? null } : { by: c.recent_by, at: c.recent_at };
+  const eligible = (c: Candidate) => !!c.email && !c.optout && !c.replied && !c.ours && !c.interest && !recent(c).by;
+  const reason = (c: Candidate) => { const rc = recent(c); return !c.email ? '이메일 없음' : c.optout ? '수신거부' : c.replied ? '회신 업체' : c.ours ? c.ours : c.interest ? `${c.interest} 고객` : rc.by ? `${rc.by} ${rc.at ? fmtKST(rc.at) : ''} 발송` : ''; };
 
   // SNS_Manager 상태 + 키워드 목록 + 회신 확인
   useEffect(() => {
@@ -351,7 +353,7 @@ export default function MailClient({ me, accounts, tpl, hist, teamHist = [], bas
             <td><b>{c.store_name}</b>{c.store_url && <a href={c.store_url} target="_blank" rel="noreferrer" className="cell-sub" style={{ marginLeft: 6 }}>열기</a>}</td>
             <td className="num">{c.rank_now ?? '-'}</td><td className="num">{c.review_cnt ?? '-'}</td>
             <td style={{ fontSize: 12.5 }}>{c.email}</td><td className="cell-sub">{c.phone || '-'}</td>
-            <td>{ok ? <Status kind="ok">가능</Status> : <Status kind={c.recent_by ? 'wait' : 'off'}>{reason(c)}</Status>}</td></tr>; })}
+            <td>{ok ? <Status kind="ok">가능</Status> : <Status kind={recent(c).by ? 'wait' : 'off'}>{reason(c)}</Status>}</td></tr>; })}
         </tbody></table></div>}
     </Section>}
 
