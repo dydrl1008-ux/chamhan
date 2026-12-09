@@ -86,7 +86,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           {lead && <NavLink href="/users">사용자 · 팀</NavLink>}
           <NavLink href="/criteria">{lead ? '진급 · 인센티브 기준' : '진급 기준'}</NavLink>
         </NavGroup>}
-        <NavGroup title="도구" hrefs={['/secret-index', '/shop-diag', '/rank-watch', '/product-name', '/pv3', '/slots-open', '/lead-rank']}>
+        <NavGroup title="도구" hrefs={['/secret-index', '/shop-diag', '/rank-watch', '/product-name', '/pv3', '/slots-open', '/lead-rank', '/cpc-test']}>
           <NavLink href="/rank-watch">순위 체크</NavLink>
           <NavLink href="/secret-index">시크릿 지수</NavLink>
           <NavLink href="/shop-diag">쇼핑 진단</NavLink>
@@ -94,6 +94,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           {lead && <NavLink href="/pv3">맞춤 제안서 · 광고 설계</NavLink>}
           <NavLink href="/slots-open">슬롯 오픈</NavLink>
           <NavLink href="/lead-rank">콜 리스트 순위 수집</NavLink>
+          {p.role === 'admin' && <NavLink href="/cpc-test">CPC 광고주 수집 테스트</NavLink>}
         </NavGroup>
 
         {unreadIssues > 0 && <NavLink href="/issues">금일 이슈 미확인{issueBadge}</NavLink>}
