@@ -33,7 +33,10 @@ export default function Client() {
       </div>
       <div className="tbl-wrap"><table><thead><tr><th>페이지</th><th>응답</th><th>크기</th><th>광고주</th><th>시간</th><th>상태</th></tr></thead>
         <tbody>{r.pages.map(p => <tr key={p.page}><td>{p.page}</td><td className="num">{p.status || '-'}</td><td className="num">{(p.bytes / 1024).toFixed(0)}KB</td><td className="num">{p.n}</td><td className="num">{(p.ms / 1000).toFixed(1)}초</td>
-          <td>{p.blocked ? <span style={{ color: 'var(--bad-ink)' }}>{p.blocked}</span> : p.n ? '정상' : '광고 없음(마지막 페이지)'}</td></tr>)}</tbody></table></div>
+          <td>{p.blocked ? <span style={{ color: 'var(--bad-ink)' }}>{p.blocked}</span> : p.n ? '정상' : p.raw ? <>
+            <div>광고주를 못 읽음 — 받은 화면 속 흔적: {Object.entries(p.probe ?? {}).map(([k, v]) => `${k} ${v}`).join(' · ')}</div>
+            <button className="btn ghost sm" style={{ marginTop: 6 }} onClick={() => { const b = new Blob([p.raw!], { type: 'text/html' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `powerlink_${q.trim()}_p${p.page}.html`; a.click(); }}>서버가 받은 원본 HTML 내려받기</button>
+          </> : '광고 없음(마지막 페이지)'}</td></tr>)}</tbody></table></div>
     </Section>}
 
     {r && r.ads.length > 0 && <Section title={`'${q.trim()}' 파워링크 광고주 ${r.ads.length}개`} sub="기간 표시 없음 = 최근 광고 시작으로 추정 (네이버 「광고집행기간」 기준)"

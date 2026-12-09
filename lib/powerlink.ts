@@ -4,7 +4,7 @@
 //   · 「광고집행기간」은 네이버가 직접 보여 주는 구간(4~12개월 … 61개월 이상). 표시가 없으면 최근 시작으로 추정
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 export type PlAd = { rank: number; page: number; adId: string; site: string; url: string; host: string; kind: '플레이스' | '블로그' | '스토어' | '홈페이지'; title: string; desc: string; period: string; months: number | null };
-export type PlPage = { page: number; status: number; bytes: number; n: number; blocked: string | null; ms: number };
+export type PlPage = { page: number; status: number; bytes: number; n: number; blocked: string | null; ms: number; probe?: Record<string, number>; raw?: string };
 
 const ENT: Record<string, string> = { amp: '&', quot: '"', lt: '<', gt: '>', apos: "'", nbsp: ' ', '#39': "'" };
 const unesc = (s: string) => s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e: string) => e[0] === '#' ? String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) : ENT[e.toLowerCase()] ?? m);
@@ -59,6 +59,11 @@ export async function fetchPowerlink(keyword: string, maxPages = 7): Promise<{ a
     const { html, info } = await getPage(kw, pg);
     const got = html ? parsePowerlink(html, pg).filter(a => !seen.has(a.adId)) : [];
     got.forEach(a => seen.add(a.adId)); info.n = got.length; pages.push(info); ads.push(...got);
+    if (html && !got.length) {   // 받긴 받았는데 못 읽음 → 원인 확인용 흔적 개수 + 원본 (테스트 화면 내려받기)
+      const c = (re: RegExp) => (html.match(re) ?? []).length;
+      info.probe = { '광고ID(nad-)': c(/nad-[am]\d{3}-\d{2}-\d+/g), 'data-nlog-params': c(/data-nlog-params=/g), '<li data-index': c(/<li data-index="/g), '광고집행기간': c(/광고집행기간/g), 'lnk_tit': c(/lnk_tit/g), '검색결과 없음': c(/검색결과가 없|광고가 없/g) };
+      info.raw = html;
+    }
     if (info.blocked || !got.length) break;
     await new Promise(r => setTimeout(r, 400 + Math.random() * 400));
   }
