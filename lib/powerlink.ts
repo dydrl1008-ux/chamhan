@@ -46,7 +46,7 @@ async function getPage(kw: string, page: number): Promise<{ html: string; info: 
     const res = await fetch(u, { cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(15000), headers: { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml', 'Accept-Language': 'ko-KR,ko;q=0.9', Referer: `https://search.naver.com/search.naver?query=${encodeURIComponent(kw)}` } });
     const html = res.status === 200 ? await res.text() : '';
     const blocked = res.status !== 200 ? `HTTP ${res.status}${res.headers.get('location') ? ' → ' + res.headers.get('location')!.slice(0, 60) : ''}`
-      : /비정상적인 검색이 감지|\/sorry\/unauth/.test(html) ? '차단 페이지(비정상 검색 감지)' : html.length < 20000 ? `응답이 너무 짧음 (${html.length}B)` : null;
+      : /비정상적인 검색이 감지|\/sorry\/unauth/.test(html) ? '차단 페이지(비정상 검색 감지)' : html.length < 20000 && page === 1 ? `응답이 너무 짧음 (${html.length}B)` : null;   // 2페이지부터 짧은 응답 = 광고가 끝난 빈 페이지 (막힘 아님)
     return { html: blocked ? '' : html, info: { page, status: res.status, bytes: html.length, n: 0, blocked, ms: Date.now() - t0 } };
   } catch (e: any) { return { html: '', info: { page, status: 0, bytes: 0, n: 0, blocked: '접속 실패: ' + String(e?.message ?? e).slice(0, 80), ms: Date.now() - t0 } }; }
 }
