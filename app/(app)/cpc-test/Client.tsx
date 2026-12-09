@@ -2,7 +2,8 @@
 import { useState } from 'react';
 import { notify } from '@/components/Toast';
 import { Section, Status, Empty } from '@/components/ui';
-import { plTest } from './actions';
+import { plTest, plContacts } from './actions';
+import type { SiteContact } from '@/lib/siteContact';
 type R = Extract<Awaited<ReturnType<typeof plTest>>, { ok: true }>;
 const KINDS = ['홈페이지', '블로그', '플레이스', '스토어'] as const;
 const periodTone = (m: number | null) => m == null ? 'var(--mute, #98A2B3)' : m === 0 ? 'var(--ok-ink)' : m >= 37 ? 'var(--bad-ink)' : m >= 13 ? 'var(--wait-ink)' : 'var(--ink)';
@@ -10,10 +11,21 @@ const periodTone = (m: number | null) => m == null ? 'var(--mute, #98A2B3)' : m 
 export default function Client() {
   const [q, setQ] = useState(''); const [pages, setPages] = useState(7); const [busy, setBusy] = useState(false); const [r, setR] = useState<R | null>(null);
   const [kind, setKind] = useState(''); const [onlyNew, setOnlyNew] = useState(false); const [hideBig, setHideBig] = useState(true);
+  const [ct, setCt] = useState<Record<string, SiteContact>>({}); const [ctBusy, setCtBusy] = useState(''); 
+  const findContacts = async () => {   // 홈페이지 광고주만 (대형몰 제외) · 8곳씩 차례로
+    const todo = (r?.ads ?? []).filter(a => a.kind === '홈페이지' && !a.big && !ct[a.adId]); if (!todo.length || ctBusy) return;
+    let found = 0;
+    for (let i = 0; i < todo.length; i += 8) {
+      const part = todo.slice(i, i + 8); setCtBusy(`${Math.min(i + 8, todo.length)} / ${todo.length}`);
+      const x = await plContacts(part.map(a => a.url)); if (!x.ok) { notify(x.msg, 'bad', 7000); break; }
+      const add: Record<string, SiteContact> = {}; x.list.forEach((c, k) => { add[part[k].adId] = c; if (c.ok) found++; }); setCt(prev => ({ ...prev, ...add }));
+    }
+    setCtBusy(''); notify(`홈페이지 ${todo.length}곳 중 ${found}곳 연락처 찾음`, 'ok', 6000);
+  };
   const run = async () => {
     if (!q.trim() || busy) return; setBusy(true); const x = await plTest(q, pages); setBusy(false);
     if (!x.ok) return notify(x.msg, 'bad', 7000);
-    setR(x); const bad = x.pages.find(p => p.blocked);
+    setR(x); setCt({}); const bad = x.pages.find(p => p.blocked);
     notify(bad ? `${bad.page}페이지에서 막힘: ${bad.blocked}` : `광고주 ${x.ads.length}개 · ${x.pages.length}페이지`, bad && !x.ads.length ? 'bad' : 'ok', 6000);
   };
   const ads = (r?.ads ?? []).filter(a => (!kind || a.kind === kind) && (!onlyNew || a.months === 0) && (!hideBig || !a.big));
@@ -43,16 +55,24 @@ export default function Client() {
       right={<div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
         <button className={'btn sm' + (kind ? ' ghost' : '')} onClick={() => setKind('')}>전체</button>
         {KINDS.filter(k => cnt(k)).map(k => <button key={k} className={'btn sm' + (kind === k ? '' : ' ghost')} onClick={() => setKind(k)}>{k} {cnt(k)}</button>)}
+        <button className="btn sm" onClick={findContacts} disabled={!!ctBusy}>{ctBusy ? `연락처 찾는 중 ${ctBusy}` : '홈페이지 연락처 찾기'}</button>
         <label style={{ fontSize: 13, display: 'flex', gap: 4, alignItems: 'center' }}><input type="checkbox" checked={onlyNew} onChange={e => setOnlyNew(e.target.checked)} />최근 시작만 (0~3개월)</label>
         <label style={{ fontSize: 13, display: 'flex', gap: 4, alignItems: 'center' }}><input type="checkbox" checked={hideBig} onChange={e => setHideBig(e.target.checked)} />대형몰 빼기 ({(r?.ads ?? []).filter(a => a.big).length})</label>
       </div>}>
-      {ads.length ? <div className="tbl-wrap"><table style={{ minWidth: 1000 }}><thead><tr><th>순위</th><th>업체명</th><th>랜딩</th><th>광고 제목 · 문구</th><th>광고집행기간</th><th>광고 ID</th></tr></thead>
+      {ads.length ? <div className="tbl-wrap"><table style={{ minWidth: 1200 }}><thead><tr><th>순위</th><th>업체명</th><th>랜딩</th><th>광고 제목 · 문구</th><th>광고집행기간</th><th>연락처</th><th>광고 ID</th></tr></thead>
         <tbody>{ads.map(a => <tr key={a.adId}>
           <td className="num" style={{ fontWeight: 700 }}>{a.rank}</td>
           <td style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{a.site}</td>
           <td style={{ whiteSpace: 'nowrap' }}><span className="chip">{a.kind}</span> <a href={a.url} target="_blank" rel="noreferrer" style={{ fontSize: 12.5 }}>{a.host}</a></td>
           <td style={{ minWidth: 260 }}><div style={{ fontWeight: 600 }}>{a.title}</div><div className="muted" style={{ fontSize: 12.5 }}>{a.desc}</div></td>
           <td style={{ whiteSpace: 'nowrap', fontWeight: 600, color: periodTone(a.months) }}>{a.period || '표시 없음'}</td>
+          <td style={{ minWidth: 220, fontSize: 12.5 }}>{(() => { const c = ct[a.adId]; if (!c) return <span className="muted">{a.kind === '홈페이지' ? '-' : '다음 단계 (DB 매칭)'}</span>;
+            if (!c.ok) return <span style={{ color: 'var(--bad-ink)' }}>{c.err}</span>;
+            return <div style={{ lineHeight: 1.55 }}>
+              {c.phones.length > 0 && <div style={{ fontWeight: 700 }}>{c.phones.join(' · ')}</div>}
+              {c.email && <div>{c.email}</div>}
+              <div className="muted">{[c.company, c.ceo && `대표 ${c.ceo}`, c.biz && `사업자 ${c.biz}`].filter(Boolean).join(' · ')}</div>
+              <div className="muted" style={{ fontSize: 11 }}>{c.from}</div></div>; })()}</td>
           <td className="muted" style={{ fontSize: 11.5 }}>{a.adId.replace(/^nad-/, '')}</td>
         </tr>)}</tbody></table></div> : <Empty>조건에 맞는 광고주가 없습니다</Empty>}
     </Section>}
