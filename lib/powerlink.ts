@@ -1,9 +1,10 @@
 // 파워링크 광고주 수집 (테스트 단계) — 「파워링크 더보기」(ad.search.naver.com) 화면을 서버에서 직접 읽어 광고주를 순위대로 뽑는다.
 //   · 한 페이지 25개, 키워드에 따라 7페이지 안팎. 저장은 아직 하지 않음 (어드민 테스트 화면 /cpc-test 에서 서버 접속 가능 여부 확인용)
 //   · 광고 ID(nad-…)는 광고마다 고유 → 나중에 날짜별 비교(신규·이탈·순위 변동) 기준
-//   · 「광고집행기간」은 네이버가 직접 보여 주는 구간(4~12개월 … 61개월 이상). 표시가 없으면 최근 시작으로 추정
+//   · 「광고집행기간」은 네이버가 직접 보여 주는 구간(0~3개월 · 4~12개월 … 61개월 이상). 0~3개월 = 최근 시작
+import { isBigMall } from '@/lib/bigMalls';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-export type PlAd = { rank: number; page: number; adId: string; site: string; url: string; host: string; kind: '플레이스' | '블로그' | '스토어' | '홈페이지'; title: string; desc: string; period: string; months: number | null };
+export type PlAd = { rank: number; page: number; adId: string; site: string; url: string; host: string; kind: '플레이스' | '블로그' | '스토어' | '홈페이지'; title: string; desc: string; period: string; months: number | null; big: boolean };
 export type PlPage = { page: number; status: number; bytes: number; n: number; blocked: string | null; ms: number; probe?: Record<string, number>; raw?: string };
 
 const ENT: Record<string, string> = { amp: '&', quot: '"', lt: '<', gt: '>', apos: "'", nbsp: ' ', '#39': "'" };
@@ -23,18 +24,17 @@ const monthsOf = (p: string) => { const m = p.match(/(\d+)\s*(?:~|개월)/); ret
 export function parsePowerlink(html: string, page: number): PlAd[] {
   const h = html.replace(/<(script|style)[\s\S]*?<\/\1>/g, '');
   const out: PlAd[] = [];
-  for (const raw of h.split('<li data-index="').slice(1)) {
-    const li = raw.split('</ul>')[0];
-    const pm = li.match(/data-nlog-params="([^"]+)"/); if (!pm) continue;
-    let p: any; try { p = JSON.parse(unesc(pm[1])); } catch { continue; }
+  for (const raw of h.split(/<li data-index=["']/).slice(1)) {
+    const li = raw.split(/class=["']paginate|id=["']footer/)[0];   // 광고 하나 = 다음 <li data-index 전까지 (안쪽 서브링크 </ul> 에서 자르면 광고집행기간이 빠짐)
+    const pm = li.match(/data-nlog-params=(?:"([^"]+)"|'([^']+)')/); if (!pm) continue;   // 서버가 받는 원본은 작은따옴표, 브라우저 저장본은 큰따옴표
+    let p: any; try { p = JSON.parse(unesc(pm[1] ?? pm[2])); } catch { continue; }
     if (!p?.ad_id) continue;
     const url = String(p.display_url ?? '');
-    const site = text(li.match(/class="site"[^>]*>([\s\S]*?)<\/a>/)?.[1] ?? '');
-    const title = text(li.match(/class="tit_wrap"[\s\S]*?class="(?:lnk_tit|tit)"[^>]*>([\s\S]*?)<\/(?:a|span)>/)?.[1] ?? '');
-    const desc = text(li.match(/class="link_desc"[^>]*>([\s\S]*?)<\//)?.[1] ?? '');
-    const per = text(li.match(/class="period_area"([\s\S]*?)<\/div>\s*<\/div>/)?.[1] ?? '').replace(/^>\s*/, '');
-    const period = (per.match(/광고집행기간\s*(.+)/)?.[1] ?? '').trim();
-    out.push({ rank: Number(p.cr_rank_legacy) || 0, page, adId: String(p.ad_id), site: site || title || hostOf(url), url, host: hostOf(url), kind: kindOf(url), title, desc, period, months: period ? monthsOf(period) : null });
+    const site = text(li.match(/class=["']site["'][^>]*>([\s\S]*?)<\/a>/)?.[1] ?? '');
+    const title = text(li.match(/class=["']tit_wrap["'][\s\S]*?class=["'](?:lnk_tit|tit)["'][^>]*>([\s\S]*?)<\/(?:a|span)>/)?.[1] ?? '');
+    const desc = text(li.match(/class=["']link_desc["'][^>]*>([\s\S]*?)<\//)?.[1] ?? '');
+    const period = (text(li).match(/광고집행기간\s*(\d+\s*~\s*\d+\s*개월|\d+\s*개월\s*이상)/)?.[1] ?? '').replace(/\s+/g, '');   // 0~3개월 · 4~12개월 · 13~24 · 25~36 · 37~60 · 61개월이상
+    out.push({ rank: Number(p.cr_rank_legacy) || 0, page, adId: String(p.ad_id), site: site || title || hostOf(url), url, host: hostOf(url), kind: kindOf(url), title, desc, period, months: period ? monthsOf(period) : null, big: isBigMall(site) || /(^|\.)(gmarket|auction|11st|coupang|ssg|lotteon|kurly|cjonstyle|gsshop|homeplus|thehyundai|epost|enuri|danawa)\./.test(hostOf(url) + '.') });
   }
   return out;
 }
