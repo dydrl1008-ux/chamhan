@@ -2,6 +2,8 @@
 import { getProfile } from '@/lib/auth/session';
 import { fetchPowerlink } from '@/lib/powerlink';
 import { siteContacts } from '@/lib/siteContact';
+import { mallLookup } from '@/lib/leadRank';
+import { createClient } from '@supabase/supabase-js';
 export async function plTest(keyword: string, maxPages: number) {
   const p = await getProfile(); if (!p || p.role !== 'admin' || !p.is_active) return { ok: false as const, msg: '어드민 전용' };
   try { const t0 = Date.now(); const r = await fetchPowerlink(keyword, maxPages); return { ok: true as const, msg: '', ...r, ms: Date.now() - t0, at: new Date().toISOString() }; }
@@ -11,4 +13,11 @@ export async function plTest(keyword: string, maxPages: number) {
 export async function plContacts(urls: string[]) {
   const p = await getProfile(); if (!p || p.role !== 'admin' || !p.is_active) return { ok: false as const, msg: '어드민 전용' };
   try { return { ok: true as const, msg: '', list: await siteContacts(urls.slice(0, 8), 8) }; } catch (e: any) { return { ok: false as const, msg: String(e?.message ?? e) }; }
+}
+/** 우리 DB(올린 연락처·키워드 콜 리스트·콜 리스트·메일 발송 대상)에서 업체명으로 연락처 찾기 — 스토어·블로그·홈페이지 못 읽은 곳 */
+export async function plDbMatch(names: string[]) {
+  const p = await getProfile(); if (!p || p.role !== 'admin' || !p.is_active) return { ok: false as const, msg: '어드민 전용' };
+  const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
+  const m = await mallLookup(sb, names.slice(0, 300)); if (m.err) return { ok: false as const, msg: 'DB 조회 실패: ' + m.err };
+  return { ok: true as const, msg: '', found: Object.fromEntries([...m.entries()].filter(([, v]) => v.phone || v.email)) };
 }

@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { notify } from '@/components/Toast';
 import { Section, Status, Empty } from '@/components/ui';
-import { plTest, plContacts } from './actions';
+import { plTest, plContacts, plDbMatch } from './actions';
 import type { SiteContact } from '@/lib/siteContact';
 type R = Extract<Awaited<ReturnType<typeof plTest>>, { ok: true }>;
 const KINDS = ['홈페이지', '블로그', '플레이스', '스토어'] as const;
@@ -12,15 +12,26 @@ export default function Client() {
   const [q, setQ] = useState(''); const [pages, setPages] = useState(7); const [busy, setBusy] = useState(false); const [r, setR] = useState<R | null>(null);
   const [kind, setKind] = useState(''); const [onlyNew, setOnlyNew] = useState(false); const [hideBig, setHideBig] = useState(true);
   const [ct, setCt] = useState<Record<string, SiteContact>>({}); const [ctBusy, setCtBusy] = useState(''); 
-  const findContacts = async () => {   // 홈페이지 광고주만 (대형몰 제외) · 8곳씩 차례로
-    const todo = (r?.ads ?? []).filter(a => a.kind === '홈페이지' && !a.big && !ct[a.adId]); if (!todo.length || ctBusy) return;
+  const findContacts = async () => {   // 1) 홈페이지 하단 사업자정보 (대형몰 제외, 8곳씩) → 2) 아직 없는 곳은 우리 DB에서 업체명으로
+    if (ctBusy || !r) return;
+    const acc: Record<string, SiteContact> = { ...ct };
+    const todo = r.ads.filter(a => a.kind === '홈페이지' && !a.big && !acc[a.adId]);
     let found = 0;
     for (let i = 0; i < todo.length; i += 8) {
-      const part = todo.slice(i, i + 8); setCtBusy(`${Math.min(i + 8, todo.length)} / ${todo.length}`);
+      const part = todo.slice(i, i + 8); setCtBusy(`홈페이지 ${Math.min(i + 8, todo.length)} / ${todo.length}`);
       const x = await plContacts(part.map(a => a.url)); if (!x.ok) { notify(x.msg, 'bad', 7000); break; }
-      const add: Record<string, SiteContact> = {}; x.list.forEach((c, k) => { add[part[k].adId] = c; if (c.ok) found++; }); setCt(prev => ({ ...prev, ...add }));
+      x.list.forEach((c, k) => { acc[part[k].adId] = c; if (c.ok) found++; }); setCt({ ...acc });
     }
-    setCtBusy(''); notify(`홈페이지 ${todo.length}곳 중 ${found}곳 연락처 찾음`, 'ok', 6000);
+    setCtBusy('우리 DB 매칭');
+    const rest = r.ads.filter(a => !a.big && !acc[a.adId]?.ok); let dbFound = 0;
+    if (rest.length) {
+      const y = await plDbMatch([...new Set(rest.map(a => a.site))]);
+      if (!y.ok) notify(y.msg, 'bad', 7000);
+      else rest.forEach(a => { const v = y.found[a.site]; if (!v) return; dbFound++;
+        acc[a.adId] = { url: a.url, ok: true, phones: v.phone ? [v.phone] : [], mobile: v.phone?.startsWith('010') ? v.phone : '', email: v.email, biz: v.biz, company: '', ceo: '', tongsin: '', from: `우리 DB · ${v.src}`, tried: 0 }; });
+      setCt({ ...acc });
+    }
+    setCtBusy(''); notify(`홈페이지 ${todo.length}곳 중 ${found}곳 · 우리 DB에서 ${dbFound}곳 더 찾음`, 'ok', 7000);
   };
   const run = async () => {
     if (!q.trim() || busy) return; setBusy(true); const x = await plTest(q, pages); setBusy(false);
@@ -55,7 +66,13 @@ export default function Client() {
       right={<div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
         <button className={'btn sm' + (kind ? ' ghost' : '')} onClick={() => setKind('')}>전체</button>
         {KINDS.filter(k => cnt(k)).map(k => <button key={k} className={'btn sm' + (kind === k ? '' : ' ghost')} onClick={() => setKind(k)}>{k} {cnt(k)}</button>)}
-        <button className="btn sm" onClick={findContacts} disabled={!!ctBusy}>{ctBusy ? `연락처 찾는 중 ${ctBusy}` : '홈페이지 연락처 찾기'}</button>
+        {Object.keys(ct).length > 0 && !ctBusy && <button className="btn ghost sm" onClick={() => {   // 연락처 못 찾은 곳 → N스토어 DB추출기·수동 확인용
+          const miss = (r?.ads ?? []).filter(a => !a.big && !ct[a.adId]?.ok);
+          const esc = (v: string) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+          const csv = '\uFEFF' + ['키워드,순위,업체명,랜딩,주소,광고집행기간', ...miss.map(a => [q.trim(), a.rank, a.site, a.kind, a.url, a.period].map(v => esc(String(v))).join(','))].join('\n');
+          const el = document.createElement('a'); el.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); el.download = `연락처없음_${q.trim()}.csv`; el.click();
+        }}>연락처 없는 곳 CSV ({(r?.ads ?? []).filter(a => !a.big && !ct[a.adId]?.ok).length})</button>}
+        <button className="btn sm" onClick={findContacts} disabled={!!ctBusy}>{ctBusy ? `연락처 찾는 중 ${ctBusy}` : '연락처 찾기'}</button>
         <label style={{ fontSize: 13, display: 'flex', gap: 4, alignItems: 'center' }}><input type="checkbox" checked={onlyNew} onChange={e => setOnlyNew(e.target.checked)} />최근 시작만 (0~3개월)</label>
         <label style={{ fontSize: 13, display: 'flex', gap: 4, alignItems: 'center' }}><input type="checkbox" checked={hideBig} onChange={e => setHideBig(e.target.checked)} />대형몰 빼기 ({(r?.ads ?? []).filter(a => a.big).length})</label>
       </div>}>
@@ -66,8 +83,8 @@ export default function Client() {
           <td style={{ whiteSpace: 'nowrap' }}><span className="chip">{a.kind}</span> <a href={a.url} target="_blank" rel="noreferrer" style={{ fontSize: 12.5 }}>{a.host}</a></td>
           <td style={{ minWidth: 260 }}><div style={{ fontWeight: 600 }}>{a.title}</div><div className="muted" style={{ fontSize: 12.5 }}>{a.desc}</div></td>
           <td style={{ whiteSpace: 'nowrap', fontWeight: 600, color: periodTone(a.months) }}>{a.period || '표시 없음'}</td>
-          <td style={{ minWidth: 220, fontSize: 12.5 }}>{(() => { const c = ct[a.adId]; if (!c) return <span className="muted">{a.kind === '홈페이지' ? '-' : '다음 단계 (DB 매칭)'}</span>;
-            if (!c.ok) return <span style={{ color: 'var(--bad-ink)' }}>{c.err}</span>;
+          <td style={{ minWidth: 220, fontSize: 12.5 }}>{(() => { const c = ct[a.adId]; if (!c) return <span className="muted">-</span>;
+            if (!c.ok) return <span style={{ color: 'var(--bad-ink)' }}>{c.err} · 우리 DB에도 없음</span>;
             return <div style={{ lineHeight: 1.55 }}>
               {c.phones.length > 0 && <div style={{ fontWeight: 700 }}>{c.phones.join(' · ')}</div>}
               {c.email && <div>{c.email}</div>}

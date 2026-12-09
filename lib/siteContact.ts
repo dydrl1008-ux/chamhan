@@ -2,11 +2,12 @@
 //   · 첫 화면에 없으면 회사소개·이용약관·개인정보처리방침 같은 안쪽 페이지를 2개까지 더 본다
 //   · 한국 쇼핑몰은 EUC-KR 인 곳이 있어 응답 헤더·meta 의 charset 으로 디코딩
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const UA_M = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
 export type SiteContact = { url: string; ok: boolean; err?: string; phones: string[]; mobile: string; email: string; biz: string; company: string; ceo: string; tongsin: string; from: string; tried: number };
 
-async function getHtml(u: string): Promise<{ html: string; final: string; err?: string }> {
+async function getHtml(u: string, ua = UA): Promise<{ html: string; final: string; err?: string }> {
   try {
-    const res = await fetch(u, { cache: 'no-store', redirect: 'follow', signal: AbortSignal.timeout(9000), headers: { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml', 'Accept-Language': 'ko-KR,ko;q=0.9' } });
+    const res = await fetch(u, { cache: 'no-store', redirect: 'follow', signal: AbortSignal.timeout(9000), headers: { 'User-Agent': ua, Accept: 'text/html,application/xhtml+xml', 'Accept-Language': 'ko-KR,ko;q=0.9' } });
     if (!res.ok) return { html: '', final: res.url || u, err: `HTTP ${res.status}` };
     const buf = new Uint8Array(await res.arrayBuffer()).slice(0, 3_000_000);
     const head = new TextDecoder('latin1').decode(buf.slice(0, 4000));
@@ -44,9 +45,17 @@ export function extract(text: string) {
   scan(footer, 2); scan(t, 0);
   const best = new Map<string, number>(); scored.forEach(x => best.set(x.n, Math.max(best.get(x.n) ?? 0, x.s)));
   const phones = [...best.entries()].sort((a, b) => b[1] - a[1]).map(x => x[0]).slice(0, 4);
-  const pick = (re: RegExp) => (t.match(re)?.[1] ?? '').trim().replace(/[|:：,].*$/, '').trim().slice(0, 30);
-  const company = pick(/(?:상호명?|회사명|법인명|업체명|쇼핑몰명|COMPANY)\s*[:：]?\s*([^\n|/]{2,40})/i);
-  const ceo = pick(/(?:대표자?명?|대표이사|CEO|OWNER)\s*[:：]?\s*([가-힣]{2,5}(?:\s*,\s*[가-힣]{2,5})?|[A-Za-z]{2,20})/i);
+  // 상호: 이름표 뒤 값에서 다음 이름표(대표·사업자·주소·전화…) 앞까지만, 기호로 시작하거나 너무 짧으면 버리고 다음 후보
+  let company = '';
+  for (const m of t.matchAll(/(?:상호\s*명?|회사\s*명|법인\s*명|업체\s*명|쇼핑몰\s*명|company)\s*[:：]?\s*([^\n|/]{2,60})/gi)) {
+    const v = m[1].split(/대표|사업자|주소|전화|tel|팩스|fax|이메일|e-?mail|통신판매|개인정보|ceo|owner|address/i)[0].replace(/^[^\w가-힣(]+|[^\w가-힣)]+$/g, '').trim();
+    if (v.length >= 2 && !/=|사이트|소개|정보/.test(v)) { company = v.slice(0, 30); break; }
+  }
+  // 대표자: '대표 이사 홍길동'·'대표자명 : 홍길동' — 이름 자리에 이사·자명 같은 말이 잡히면 버림
+  let ceo = '';
+  for (const m of t.matchAll(/(?:대표\s*이사|대표\s*자?\s*(?:명|성명)?|ceo|owner|representative)\s*[:：]?\s*([가-힣]{2,4}|[A-Za-z][A-Za-z ]{1,20})/gi)) {
+    const v = m[1].trim(); if (/^(이사|자명|번호|전화|메일|이메일|상호|주소|문의|자|명|성명|님)$/.test(v) || /^(이사|자명)/.test(v)) continue; ceo = v; break;
+  }
   return { biz, tongsin, email: emails[0] ?? '', phones, mobile: phones.find(p => p.startsWith('010')) ?? '', company, ceo };
 }
 const score = (x: ReturnType<typeof extract>) => (x.biz ? 2 : 0) + (x.phones.length ? 2 : 0) + (x.email ? 1 : 0);
@@ -65,9 +74,14 @@ function innerLinks(html: string, base: string): string[] {
 export async function siteContact(url: string): Promise<SiteContact> {
   const empty = { phones: [], mobile: '', email: '', biz: '', company: '', ceo: '', tongsin: '' };
   const u = /^https?:\/\//.test(url) ? url : 'https://' + url;
-  const home = await getHtml(u);
-  if (!home.html) return { url, ok: false, err: home.err ?? '빈 응답', ...empty, from: '', tried: 1 };
-  let best = extract(toText(home.html)); let from = '첫 화면'; let tried = 1;
+  let home = await getHtml(u); let tried0 = 1;
+  if (!home.html && /403|429|5\d\d|접속 실패|응답 없음/.test(home.err ?? '')) {   // 막힘·일시 오류 → 잠깐 쉬고 모바일 브라우저로, 그래도 안 되면 www 붙여서 한 번 더
+    await new Promise(r => setTimeout(r, 1500));
+    const alt = await getHtml(u, UA_M); tried0++; if (alt.html) home = alt;
+    else { const h = new URL(u); if (!h.hostname.startsWith('www.')) { h.hostname = 'www.' + h.hostname; const w = await getHtml(h.href, UA_M); tried0++; if (w.html) home = w; } }
+  }
+  if (!home.html) return { url, ok: false, err: (home.err ?? '빈 응답') + ' (재시도 후)', ...empty, from: '', tried: tried0 };
+  let best = extract(toText(home.html)); let from = tried0 > 1 ? '첫 화면(재접속)' : '첫 화면'; let tried = tried0;
   if (!(best.phones.length && best.biz)) {
     for (const link of innerLinks(home.html, home.final)) {
       const r = await getHtml(link); tried++; if (!r.html) continue;
