@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { notify } from '@/components/Toast';
 import type { Diag, Item, Base } from '@/lib/shopDiag';
 import { sdRun, sdSavePrices, type Prices } from './actions';
@@ -24,11 +24,13 @@ function Compare({ s, b }: { s: Item; b: Base }) {
     <Bar label="클릭" mine={s.click} base={b.click} fmt={f1} /><Bar label="판매" mine={s.sale} base={b.sale} fmt={f1} /><Bar label="리뷰" mine={s.review} base={b.review} fmt={n => won(n) + '개'} />
     <Bar label="찜" mine={s.keep} base={b.keep} fmt={won} /><Bar label="가격" mine={s.price} base={b.price} fmt={n => won(n) + '원'} /></div>;
 }
-export default function Client({ prices0, boss }: { prices0: Prices; boss: boolean }) {
-  const [f, setF] = useState({ url: '', keywords: '', name: '', honor: '대표님' }); const [busy, setBusy] = useState(false); const [d, setD] = useState<Diag | null>(null); const [err, setErr] = useState('');
+export default function Client({ prices0, boss, url0 = '', kws0 = '' }: { prices0: Prices; boss: boolean; url0?: string; kws0?: string }) {
+  const [f, setF] = useState({ url: url0, keywords: kws0, name: '', honor: '대표님' }); const [busy, setBusy] = useState(false); const [d, setD] = useState<Diag | null>(null); const [err, setErr] = useState('');
   const [talk, setTalk] = useState(''); const [ctx, setCtx] = useState<KwCtx | null>(null); const [pr, setPr] = useState(prices0); const [rep, setRep] = useState<KwRep | null>(null);
   const [q, setQ] = useState({ goal: '5위 이내', qty: '', days: '10', place: '', placeOn: false });
   const run = async () => { if (busy) return; setBusy(true); setErr(''); try { const r = await sdRun(f); if (!r.ok) { setErr(r.msg); notify(r.msg, 'bad'); return; } setD(r.diag); setCtx(r.ctx); setRep(r.rep); setTalk(r.diag.talk + (r.ctx?.lines.length ? `\n\n■ '${r.ctx.keyword}' 검색 수요\n` + r.ctx.lines.map(t => '· ' + t).join('\n') : '')); notify(r.msg, 'ok'); } catch (e: any) { setErr('오류: ' + String(e?.message ?? e).slice(0, 100)); } finally { setBusy(false); } };
+  useEffect(() => { if (url0.trim() && kws0.trim()) run(); /* 홈 위젯에서 주소·키워드를 넣고 넘어온 경우 바로 진단 */ // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const main = d?.rows.find(r => !r.err) ?? null; const sc = d?.scores;
   const qty = Math.max(0, Math.round(Number(q.qty) || 0)); const pl = Math.max(0, Math.round(Number(q.place) || 0)); const shopAmt = qty * pr.shop; const placeAmt = q.placeOn ? Math.round(pl / 100 * pr.place) : 0; const sum = shopAmt + placeAmt;
   const quote = !d || !main ? '' : [`${f.honor.trim() || '대표님'}, 견적 정리해 드립니다.`, '',

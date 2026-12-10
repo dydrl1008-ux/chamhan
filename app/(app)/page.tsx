@@ -10,6 +10,8 @@ import { loadPlan, teamSummary } from '@/lib/monthly';
 import { evaluatePeople, type PersonEval } from '@/lib/eval';
 import { PageHeader, Stat, Section, Cell, Money, Status, Empty } from '@/components/ui';
 import { endingSoon, dLabel, type SlotEx } from '@/lib/slots';
+import HomeWidgets from '@/components/HomeWidgets';
+import { loadHomeWidgets } from '@/lib/homeWidgets';
 export const dynamic = 'force-dynamic';
 
 const pct = (a: number, b: number) => b ? Math.round(a / b * 100) : 0;
@@ -35,6 +37,7 @@ function SlotSection({ es, today }: { es: { days: number; soon: SlotEx[]; ended:
 export default async function Home() {
   const p = (await getProfile())!; if (await isMeta(p)) redirect('/meta-db');   // (투입 전이면 거기서 다시 교육 화면으로)   // 메타팀은 홈(마진 · 인센티브 · 진급) 대신 인바운드 DB 로
   const sb = supabaseServer(); const today = todayKST(); const bm = bizMonthOf(today); const [ms] = bizMonthRange(bm); const wsFrom = addDays(today, -40);
+  const widgets = <HomeWidgets data={loadHomeWidgets(p)} />;   // 내 위젯 — 내 메뉴(★)에 담은 기능을 맨 위 카드로. 아래 조회들과 동시에 읽고, 내 메뉴가 없으면 아무것도 안 나온다
   const [{ data: issue }, { data: reads }, { data: promos }] = await Promise.all([
     sb.from('issues').select('id,title,body,issue_date').eq('is_active', true).order('issue_date', { ascending: false }).order('id', { ascending: false }).limit(1).maybeSingle(),
     sb.from('issue_reads').select('issue_id').eq('user_id', p.id),
@@ -99,6 +102,7 @@ export default async function Home() {
       return (
         <div className="page">
           <PageHeader title={`처리할 일 — ${dayLabel(today)}`} desc={`${p.name}님 · 관리팀 · ${bizLabel(bm)} 기준 · 정산 승인 → 고객 배정 → 정리 순서`} actions={<><Link href="/settle-customers" className="btn ghost">고객 등록 · 배정</Link><Link href="/pending" className="btn">승인 대기 {rows.length}건 처리 →</Link></>} />
+          {widgets}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
             <span className="cell-sub" style={{ fontWeight: 700, marginRight: 4 }}>처리할 것</span>
             <Chip n={rows.length} label="정산 승인 대기" href="/pending" hot />
@@ -124,6 +128,7 @@ export default async function Home() {
     return (
       <div className="page">
         <PageHeader title={`${p.name}님, ${dayLabel(today)}`} desc={`${bizLabel(bm)} 기준`} actions={todo.length ? todo.map(([t, h]) => <Link key={h} href={h} className="btn ghost"><Status kind="bad">{t}</Status></Link>) : <span className="status ok">오늘 할 일 완료</span>} />
+        {widgets}
         {myCards}
         {slotSec}
         {myLists}
@@ -182,6 +187,7 @@ export default async function Home() {
     return (
       <div className="page">
         <PageHeader title={`${tn(p.team_id)} — ${dayLabel(today)}`} desc={`팀원 ${staff.length}명 · ${bizLabel(bm)} 기준 · 월간 보고(주차)는 월요일 09:00 마감`} actions={<><Link href="/kpi" className="btn ghost">내 KPI 제출</Link><Link href="/monthly" className="btn">월간 보고 →</Link></>} />
+        {widgets}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
           <span className="cell-sub" style={{ fontWeight: 700, marginRight: 4 }}>처리할 것</span>
           <Chip n={pendMine.length} label="근태 승인 (팀장)" href="/leave" />
@@ -218,6 +224,7 @@ export default async function Home() {
   return (
     <div className="page">
       <PageHeader title={dayLabel(today)} desc={`${p.name}님 · ${bizLabel(bm)} (${fmtMD(ms)} ~) · 이달 ${dayIdx + 1}일째`} actions={<Link href="/overview" className="btn ghost">직원 현황</Link>} />
+      {widgets}
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
         <span className="cell-sub" style={{ fontWeight: 700, marginRight: 4 }}>처리할 것</span>

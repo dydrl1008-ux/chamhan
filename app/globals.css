@@ -110,6 +110,57 @@ details.help-box .body{font-size:13.5px;color:var(--muted);background:#F8F9FC;bo
 .side a:hover{background:rgba(255,255,255,.06);color:#fff}
 .side a.active{background:var(--accent);color:#fff;font-weight:600}
 .side .foot{margin-top:auto;padding:12px;border-top:1px solid #243058;font-size:13px;color:#8A95BC}
+/* 사이드바 — 내 메뉴: 항목 오른쪽 ☆(마우스를 올리면 보임)을 누르면 맨 위 「내 메뉴」 상자에 모인다. 담긴 항목은 ★ 이 계속 보인다 */
+.side .navrow{position:relative}
+.side .navrow>a{padding-right:30px}
+.side .navstar{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:22px;height:22px;display:flex;align-items:center;justify-content:center;border:0;border-radius:6px;background:transparent;color:#7985AE;font-size:14px;line-height:1;padding:0;cursor:pointer;opacity:0;transition:opacity .12s,background .12s}
+.side .navrow:hover .navstar,.side .navstar:focus-visible,.side .navstar.on{opacity:1}
+.side .navstar:hover{background:rgba(255,255,255,.14);color:#F5D36B}
+.side .navstar.on{color:#F5B301}
+@media (hover:none){.side .navstar{opacity:.7}}  /* 마우스가 없는 기기(태블릿 등)에서는 ☆ 을 항상 보이게 */
+.side a.active+.navstar{color:#DCE3FF}
+.side a.active+.navstar.on{color:#FFD84D}
+.side .mine{border:1px solid #2A3766;border-radius:10px;padding:2px 2px 6px;margin:6px 0 10px;background:rgba(255,255,255,.03)}
+.side .mine-head{display:flex;justify-content:space-between;align-items:center;font-size:12.5px;font-weight:700;color:#F5D36B;padding:11px 8px 6px 12px;letter-spacing:.2px}
+.side .mine-edit{border:0;background:transparent;color:#8A95BC;font-size:12px;font-weight:500;padding:2px 5px;border-radius:6px;cursor:pointer}
+.side .mine-edit:hover{color:#fff;background:rgba(255,255,255,.08)}
+.side .mine a{padding:8px 30px 8px 12px;font-size:14px}
+.side .mine-empty{font-size:12.5px;line-height:1.55;color:#8A95BC;padding:2px 12px 8px}
+.side .mine-move{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 6px 5px 12px;font-size:14px;color:#fff}
+.side .mine-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side .mine-btns{display:flex;gap:4px;flex:none}
+.side .mine-btns button{width:26px;height:26px;border:1px solid #33416F;border-radius:7px;background:transparent;color:#C7CEE6;font-size:10px;line-height:1;padding:0;cursor:pointer}
+.side .mine-btns button:hover:not(:disabled){background:rgba(255,255,255,.12);color:#fff}
+.side .mine-btns button:disabled{opacity:.3;cursor:default}
+
+/* 홈 — 내 위젯 (내 메뉴에 담은 기능이 카드로) */
+.wboard{display:flex;flex-direction:column;gap:10px}
+.wboard-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.wgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+@media (max-width:1100px){.wgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:640px){.wgrid{grid-template-columns:1fr}}
+.w{display:flex;flex-direction:column;gap:6px;min-height:122px;padding:16px 18px}
+.w-t{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:26px;font-size:13.5px;font-weight:700;color:var(--muted)}
+.w-t>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.w-t .help{flex:none}
+.w-body{display:flex;flex-direction:column;gap:6px;min-width:0}
+.w-v{font-size:26px;font-weight:800;letter-spacing:-.5px;line-height:1.25;font-variant-numeric:tabular-nums}
+.w-v small{font-size:14px;font-weight:600;color:var(--muted);margin-left:4px;letter-spacing:0}
+.w-d{font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.w-run{display:flex;flex-direction:column;gap:6px}
+.w-row{display:flex;gap:6px}
+.w-row input{flex:1;min-width:0}
+.w.editing{border-style:dashed;border-color:#B9C2DA}
+.w.editing .w-body{opacity:.45;pointer-events:none}
+.w-tools{display:flex;gap:4px;flex:none}
+.w-tools button{min-width:28px;height:26px;border:1px solid #DDE2EE;border-radius:7px;background:#fff;color:var(--ink);font-size:11px;font-weight:600;line-height:1;padding:0 7px;cursor:pointer}
+.w-tools button:hover:not(:disabled){background:#F3F6FF;border-color:#B9C2DA}
+.w-tools button:disabled{opacity:.35;cursor:default}
+.w-tools .w-hide{font-size:12px;color:var(--bad-ink)}
+.w-none{color:var(--muted);font-size:14px;padding:16px 18px}
+.w-hidden{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.w-chip{border:1px dashed #B9C2DA;border-radius:999px;background:#fff;color:var(--ink);font-size:13px;font-weight:600;padding:5px 12px;cursor:pointer}
+.w-chip:hover{background:#F3F6FF;border-style:solid}
 
 /* 빈 상태 */
 .empty{text-align:center;color:var(--muted);padding:28px 12px;font-size:14px}
