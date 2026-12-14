@@ -49,14 +49,20 @@ export async function savePlan(teamId: number, bm: string, st: PlanState, refs: 
     for (const wk of weeks) { const x = m.weeks?.[String(wk.no)]; if (!x) continue; mwRows.push({ plan_id: pid, user_id: uid, week_no: wk.no, new_cnt: n(x.new_cnt), new_amt: n(x.new_amt), keep_amt: n(x.keep_amt), goal: x.goal ?? '', tried: x.tried ?? '', judged: x.judged ?? '', changed: x.changed ?? '' }); }
     memberRows.push({ plan_id: pid, user_id: uid, renew_amt: renew, pipe_amt: pipe, new_amt: newAmt, upsell_amt: upsell, verdict: m.verdict ?? '', strategy: m.strategy ?? '', target_note: m.target_note ?? '' });
   }
-  // 총괄 피드백은 팀장 저장 때 지우지 않도록 보존
-  const { data: oldMw } = await sb.from('monthly_plan_member_weeks').select('user_id,week_no,feedback,feedback_by,feedback_at').eq('plan_id', pid);
-  for (const r of mwRows) { const o = (oldMw ?? []).find(x => x.user_id === r.user_id && x.week_no === r.week_no); if (o?.feedback) { r.feedback = o.feedback; r.feedback_by = o.feedback_by; r.feedback_at = o.feedback_at; } }
   const weekRows = weeks.map(wk => { const x = st.weeks?.[String(wk.no)]; const reviewedBefore = mode === 'review' && wk.end < new Date().toISOString().slice(0, 10); return { plan_id: pid, week_no: wk.no, start_date: wk.start, end_date: wk.end, plan_margin: n(x?.plan_margin), issue: x?.issue ?? '', fix: x?.fix ?? '', focus: x?.focus ?? '', support: x?.support ?? '', risk: x?.risk ?? '', directive: x?.directive ?? '', ...(reviewedBefore && (x?.issue || x?.fix) ? { reviewed_at: new Date().toISOString() } : {}) }; });
-  // 자식 테이블: 지우고 다시 넣기 (plan 단위)
-  for (const t of ['monthly_plan_renewals', 'monthly_plan_pipes', 'monthly_plan_upsells', 'monthly_plan_activities', 'monthly_plan_member_weeks', 'monthly_plan_members']) { const { error } = await sb.from(t).delete().eq('plan_id', pid); if (error) return { ok: false, msg: `${t} 정리 실패: ${error.message}` }; }
-  const ins = async (t: string, rows: any[]) => { if (!rows.length) return null; const { error } = await sb.from(t).insert(rows); return error ? `${t} 저장 실패: ${error.message}` : null; };
-  for (const [t, rows] of [['monthly_plan_members', memberRows], ['monthly_plan_renewals', renewRows], ['monthly_plan_pipes', pipeRows], ['monthly_plan_upsells', upRows], ['monthly_plan_activities', actRows], ['monthly_plan_member_weeks', mwRows]] as const) { const e = await ins(t, rows as any[]); if (e) return { ok: false, msg: e }; }
+  // 자식 테이블 6개: 한 번의 호출 · 한 트랜잭션으로 지우고 다시 넣기 (0128 monthly_plan_replace)
+  //   — 표마다 따로 지우고 넣던 예전 방식은 줄이 많으면 statement timeout 에 걸렸고, 중간에 실패하면 지워진 채로 남았다. 총괄 피드백은 함수가 DB 안에서 옮긴다
+  const rep = await sb.rpc('monthly_plan_replace', { p_plan: pid, p_members: memberRows, p_renewals: renewRows, p_pipes: pipeRows, p_upsells: upRows, p_activities: actRows, p_member_weeks: mwRows });
+  const noFn = !!rep.error && (rep.error.code === 'PGRST202' || rep.error.code === '42883' || /could not find the function/i.test(rep.error.message ?? ''));
+  if (rep.error && !noFn) return { ok: false, msg: `저장 실패: ${rep.error.message}` };
+  if (noFn) {   // 0128 SQL 을 아직 안 돌렸을 때만 — 예전 방식 그대로 (표마다 지우고 다시 넣기)
+    // 총괄 피드백은 팀장 저장 때 지우지 않도록 보존
+    const { data: oldMw } = await sb.from('monthly_plan_member_weeks').select('user_id,week_no,feedback,feedback_by,feedback_at').eq('plan_id', pid);
+    for (const r of mwRows) { const o = (oldMw ?? []).find(x => x.user_id === r.user_id && x.week_no === r.week_no); if (o?.feedback) { r.feedback = o.feedback; r.feedback_by = o.feedback_by; r.feedback_at = o.feedback_at; } }
+    for (const t of ['monthly_plan_renewals', 'monthly_plan_pipes', 'monthly_plan_upsells', 'monthly_plan_activities', 'monthly_plan_member_weeks', 'monthly_plan_members']) { const { error } = await sb.from(t).delete().eq('plan_id', pid); if (error) return { ok: false, msg: `${t} 정리 실패: ${error.message}` }; }
+    const ins = async (t: string, rows: any[]) => { if (!rows.length) return null; const { error } = await sb.from(t).insert(rows); return error ? `${t} 저장 실패: ${error.message}` : null; };
+    for (const [t, rows] of [['monthly_plan_members', memberRows], ['monthly_plan_renewals', renewRows], ['monthly_plan_pipes', pipeRows], ['monthly_plan_upsells', upRows], ['monthly_plan_activities', actRows], ['monthly_plan_member_weeks', mwRows]] as const) { const e = await ins(t, rows as any[]); if (e) return { ok: false, msg: e }; }
+  }
   { const { error } = await sb.from('monthly_plan_weeks').upsert(weekRows, { onConflict: 'plan_id,week_no' }); if (error) return { ok: false, msg: `주차 저장 실패: ${error.message}` }; }
   // 개인 목표 → monthly_targets (①+②+③+④)
   const tRows = memberRows.map(m => ({ month, user_id: m.user_id, team_id: null, margin: m.renew_amt + m.pipe_amt + m.new_amt + m.upsell_amt })).filter(x => x.margin > 0);
