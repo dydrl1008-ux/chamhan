@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { notify } from '@/components/Toast';
 import { Section, Status, Empty } from '@/components/ui';
-import { plTest, plContacts, plDbMatch, plFtc } from './actions';
+import { plTest, plContacts, plDbMatch, plFtc, plBlockList, plBlockSet } from './actions';
 import type { SiteContact } from '@/lib/siteContact';
 type R = Extract<Awaited<ReturnType<typeof plTest>>, { ok: true }>;
 const KINDS = ['홈페이지', '블로그', '플레이스', '스토어'] as const;
@@ -12,6 +12,14 @@ export default function Client() {
   const [q, setQ] = useState(''); const [pages, setPages] = useState(7); const [busy, setBusy] = useState(false); const [r, setR] = useState<R | null>(null);
   const [kind, setKind] = useState(''); const [onlyNew, setOnlyNew] = useState(false); const [hideBig, setHideBig] = useState(true);
   const [ct, setCt] = useState<Record<string, SiteContact>>({}); const [ctBusy, setCtBusy] = useState(''); 
+  const [blk, setBlk] = useState<Record<string, { reason: string; at: string }>>({});
+  const toggleBlock = async (a: R['ads'][number], on: boolean) => {
+    const c = ct[a.adId];
+    if (on && !confirm(`${a.site} — 메일 수신 거부로 표시할까요?\n(이 업체는 메일 발송 대상에서 빠집니다${c?.email ? ' · ' + c.email + ' 는 공용 수신거부 목록에도 들어갑니다' : ''})`)) return;
+    const x = await plBlockSet({ url: a.url, site: a.site, email: c?.email, phone: c?.phones?.[0] }, on); if (!x.ok) return notify(x.msg, 'bad', 7000);
+    setBlk(prev => { const n = { ...prev }; if (on) n[a.url] = { reason: '전화로 메일 수신 거부', at: new Date().toISOString() }; else delete n[a.url]; return n; });
+    notify(on ? `${a.site} 메일 수신 거부 표시` : `${a.site} 수신 거부 해제`, 'ok', 4000);
+  };
   const findContacts = async () => {   // 1) 홈페이지 하단 사업자정보 (대형몰 제외, 8곳씩) → 2) 아직 없는 곳은 우리 DB에서 업체명으로
     if (ctBusy || !r) return;
     const acc: Record<string, SiteContact> = { ...ct };
@@ -52,7 +60,7 @@ export default function Client() {
   const run = async () => {
     if (!q.trim() || busy) return; setBusy(true); const x = await plTest(q, pages); setBusy(false);
     if (!x.ok) return notify(x.msg, 'bad', 7000);
-    setR(x); setCt({}); const bad = x.pages.find(p => p.blocked);
+    setR(x); setCt({}); setBlk({}); plBlockList(x.ads.map(a => a.url)).then(b => { if (b.ok) setBlk(b.map); else notify(b.msg, 'bad', 7000); }); const bad = x.pages.find(p => p.blocked);
     notify(bad ? `${bad.page}페이지에서 막힘: ${bad.blocked}` : `광고주 ${x.ads.length}개 · ${x.pages.length}페이지`, bad && !x.ads.length ? 'bad' : 'ok', 6000);
   };
   const ads = (r?.ads ?? []).filter(a => (!kind || a.kind === kind) && (!onlyNew || a.months === 0) && (!hideBig || !a.big));
@@ -93,8 +101,8 @@ export default function Client() {
         <label style={{ fontSize: 13, display: 'flex', gap: 4, alignItems: 'center' }}><input type="checkbox" checked={onlyNew} onChange={e => setOnlyNew(e.target.checked)} />최근 시작만 (0~3개월)</label>
         <label style={{ fontSize: 13, display: 'flex', gap: 4, alignItems: 'center' }}><input type="checkbox" checked={hideBig} onChange={e => setHideBig(e.target.checked)} />대형몰 빼기 ({(r?.ads ?? []).filter(a => a.big).length})</label>
       </div>}>
-      {ads.length ? <div className="tbl-wrap"><table style={{ minWidth: 1200 }}><thead><tr><th>순위</th><th>업체명</th><th>랜딩</th><th>광고 제목 · 문구</th><th>광고집행기간</th><th>연락처</th><th>광고 ID</th></tr></thead>
-        <tbody>{ads.map(a => <tr key={a.adId}>
+      {ads.length ? <div className="tbl-wrap"><table style={{ minWidth: 1300 }}><thead><tr><th>순위</th><th>업체명</th><th>랜딩</th><th>광고 제목 · 문구</th><th>광고집행기간</th><th>연락처</th><th>메일</th><th>광고 ID</th></tr></thead>
+        <tbody>{ads.map(a => <tr key={a.adId} style={blk[a.url] ? { opacity: .55 } : undefined}>
           <td className="num" style={{ fontWeight: 700 }}>{a.rank}</td>
           <td style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{a.site}</td>
           <td style={{ whiteSpace: 'nowrap' }}><span className="chip">{a.kind}</span> <a href={a.url} target="_blank" rel="noreferrer" style={{ fontSize: 12.5 }}>{a.host}</a></td>
@@ -107,6 +115,9 @@ export default function Client() {
               {c.email && <div>{c.email}</div>}
               <div className="muted">{[c.company, c.ceo && `대표 ${c.ceo}`, c.biz && `사업자 ${c.biz}`].filter(Boolean).join(' · ')}</div>
               <div className="muted" style={{ fontSize: 11 }}>{c.from}</div></div>; })()}</td>
+          <td style={{ whiteSpace: 'nowrap', fontSize: 12.5 }}><label style={{ display: 'flex', gap: 4, alignItems: 'center', color: blk[a.url] ? 'var(--bad-ink)' : undefined, fontWeight: blk[a.url] ? 700 : 400 }}>
+            <input type="checkbox" checked={!!blk[a.url]} onChange={e => toggleBlock(a, e.target.checked)} />수신 거부</label>
+            {blk[a.url] && <div className="muted" style={{ fontSize: 11 }}>{new Date(blk[a.url].at).toLocaleDateString('ko-KR')}</div>}</td>
           <td className="muted" style={{ fontSize: 11.5 }}>{a.adId.replace(/^nad-/, '')}</td>
         </tr>)}</tbody></table></div> : <Empty>조건에 맞는 광고주가 없습니다</Empty>}
     </Section>}
