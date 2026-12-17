@@ -6,6 +6,7 @@ import MetaPayBox from '@/components/MetaPayBox';
 import { mdAdd, mdAssign, mdUpdate, mcList, mcAdd, mcSign, type MetaLead, type MetaIn, type MetaContact } from './actions';
 
 const STATUSES = ['미연락', '부재', '상담중', '보류', '결제', '종료', '허수', '중복'];
+const HIDE = ['허수', '중복'];   // 「전체」에서는 빼고, 「허수」·「중복」을 눌렀을 때만 보인다
 const GRADES = ['', 'S', 'A', 'B', 'C', 'D', 'E', 'F']; const WAYS = ['전화', '카톡', '문자', '기타']; const WAYS3 = ['카톡', '전화', '문자']; const RESULTS = ['부재', '통화', '메시지 남김', '자료 발송', '거절'];
 const GBG: Record<string, string> = { S: '#FFD9D5', A: '#FFE7D1', B: '#DFF3E1', C: '#DCEBFD', E: '#F0F2F5', F: '#E2E5EA' };   // 등급별 줄 색 (내 DB 와 같은 색)
 const SC: Record<string, string> = { 미연락: '#175CD3', 부재: '#B54708', 상담중: '#067647', 보류: '#6941C6', 결제: '#B42318', 허수: '#667085', 중복: '#98A2B3', 종료: '#667085' };
@@ -56,7 +57,7 @@ export default function MetaDbClient({ rows: init, people, owner, lead, boss, me
       for (let i = 0; i < pics.length; i++) { const up = await fetch(sg.ups[i].url, { method: 'PUT', headers: { 'content-type': 'image/jpeg', 'x-upsert': 'false' }, body: pics[i].blob }).catch(() => null); if (!up || !up.ok) { setBusy(false); notify(`이미지 ${i + 1}번을 올리지 못했습니다 — 기록은 저장하지 않았습니다`, 'bad'); return; } imgs.push(sg.ups[i].path); } }
     const x = await mcAdd(r.id, { way: lf.way, result: lf.result, note: lf.note, imgs, ...(lf.next_on ? { next_on: lf.next_on, alarm_time: lf.alarm_time } : {}) }); setBusy(false); notify(x.msg, x.ok ? 'ok' : 'bad'); if (!x.ok) return; setRows(a => a.map(y => y.id === r.id ? x.row : y)); setLogs(l => [...(l ?? []), x.contact]); setPics([]); setLf({ way: lf.way, result: '통화', note: '', next_on: '', alarm_time: '' }); };
   const list = useMemo(() => { const k = q.trim().toLowerCase(); const kd = k.replace(/\D/g, '');
-    return rows.filter(r => (st === '전체' || (st === '지금 연락' ? isNow(r) : r.status === st)) && (!k || r.name.toLowerCase().includes(k) || r.product.toLowerCase().includes(k) || r.inquiry.toLowerCase().includes(k) || r.memo.toLowerCase().includes(k) || r.care_note.toLowerCase().includes(k) || (kd.length >= 3 && r.phone.replace(/\D/g, '').includes(kd)))); }, [rows, st, q, today]);
+    return rows.filter(r => ((st === '전체' ? !HIDE.includes(r.status) : false) || (st === '지금 연락' ? isNow(r) : r.status === st)) && (!k || r.name.toLowerCase().includes(k) || r.product.toLowerCase().includes(k) || r.inquiry.toLowerCase().includes(k) || r.memo.toLowerCase().includes(k) || r.care_note.toLowerCase().includes(k) || (kd.length >= 3 && r.phone.replace(/\D/g, '').includes(kd)))); }, [rows, st, q, today]);
   const save = async (id: number, patch: Parameters<typeof mdUpdate>[1]) => { const r = await mdUpdate(id, patch); if (!r.ok) { notify(r.msg, 'bad'); return; } setRows(a => a.map(x => x.id === id ? r.row : x)); };
   const onFile = async (f: File) => { try { const XLSX = await import('xlsx'); const wb = XLSX.read(await f.arrayBuffer(), { type: 'array', cellDates: true }); const out: MetaIn[] = []; for (const n of wb.SheetNames) out.push(...parseGrid(XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' }) as any[][])); setParsed(out); setPaste(''); if (!out.length) notify('읽을 문의가 없습니다 — 이름이나 전화번호 칸이 있어야 합니다', 'bad'); } catch (e: any) { notify('엑셀을 읽지 못했습니다: ' + (e?.message ?? e), 'bad'); } if (fileRef.current) fileRef.current.value = ''; };
   const onPaste = (t: string) => { setPaste(t); setParsed(parseGrid(t.split(/\r?\n/).map(l => l.split('\t')))); };
@@ -91,7 +92,7 @@ export default function MetaDbClient({ rows: init, people, owner, lead, boss, me
       </div>}
     </div>}
     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
-      {pill('전체', rows.length)}{nowCall > 0 && pill('지금 연락', nowCall)}{STATUSES.map(k => pill(k, cnt[k] ?? 0))}
+      {pill('전체', rows.filter(r => !HIDE.includes(r.status)).length)}{nowCall > 0 && pill('지금 연락', nowCall)}{STATUSES.map(k => pill(k, cnt[k] ?? 0))}
       <span style={{ flex: 1 }} /><input style={{ ...inp, width: 220 }} placeholder="이름 · 전화 · 내용 검색" value={q} onChange={e => { setQ(e.target.value); setShow(100); }} />
     </div>
     {lead && sel.size > 0 && <div className="card" style={{ marginBottom: 10, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', background: '#F5F8FF' }}>
