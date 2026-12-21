@@ -27,6 +27,14 @@ export default function LeaveClient({ me, people, leaves, monthly, yearly, teams
   const curBm = Number(month.slice(0, 4)) === Number(today.slice(0, 4)) ? Number(today.slice(5, 7)) + (Number(today.slice(8, 10)) >= 21 ? 1 : 0) : 12; const months = Array.from({ length: Math.min(12, curBm) }, (_, i) => `${today.slice(0, 4)}-${String(i + 1).padStart(2, '0')}`);
   const tgt = one ?? people.find(p => p.id === me.id) ?? pool[0];
   const tm = z(tgt && M(tgt.id)), ty = z(tgt && Y(tgt.id));
+  // 휴가 달력 — 고른 달(21일~20일)에 누가 언제 쉬는지. 승인 = 진하게, 대기 = 흐리게. 지각 · 취소 · 반려는 안 넣음
+  const dOf = (x: string) => new Date(x + 'T00:00:00Z'); const iso = (d: Date) => d.toISOString().slice(0, 10); const addD = (x: string, n: number) => { const d = dOf(x); d.setUTCDate(d.getUTCDate() + n); return iso(d); };
+  const calFrom = addD(range[0], -dOf(range[0]).getUTCDay()), calTo = addD(range[1], 6 - dOf(range[1]).getUTCDay());
+  const calDays: string[] = []; for (let d = calFrom; d <= calTo; d = addD(d, 1)) calDays.push(d);
+  const offBy: Record<string, { id: number; name: string; type: string; pending: boolean }[]> = {};
+  for (const l of leaves) { if (l.type === 'late' || !['approved', 'pending'].includes(l.status)) continue; const u = us.find(x => x.id === l.user_id); if (!u) continue;
+    for (let d = l.start_date > calFrom ? l.start_date : calFrom; d <= (l.end_date || l.start_date) && d <= calTo; d = addD(d, 1)) { const w = dOf(d).getUTCDay(); if ((w === 0 || w === 6) && l.start_date !== l.end_date) continue; (offBy[d] ??= []).push({ id: l.id, name: u.name, type: l.type, pending: l.status === 'pending' }); } }
+  const offCol: Record<string, string> = { annual: '#175CD3', monthly: '#175CD3', half_am: '#067647', half_pm: '#067647', sick: '#B54708', absent: '#B42318', meeting: '#6941C6', etc: '#475467' };
   const cell = (a: number, b: number, warn?: string) => <td className="num" style={{ textAlign: 'right', color: warn }}><b>{a}</b><span style={{ color: 'var(--muted)', fontSize: 12 }}> / {b}</span></td>;
 
   return (
@@ -41,6 +49,17 @@ export default function LeaveClient({ me, people, leaves, monthly, yearly, teams
         {[[`${one ? tgt.name : '내'} 잔여 연차`, `${tgt.annual_leave_granted - ty.annual_used}일`, `부여 ${tgt.annual_leave_granted} · 사용 ${ty.annual_used} (연)`], [`${Number(month.slice(5))}월 지각`, `${tm.late_cnt}회`, `연 누계 ${ty.late_cnt}회`], [`${Number(month.slice(5))}월 연차·반차·병가`, `${tm.annual_cnt} · ${tm.half_cnt} · ${tm.sick_cnt}회`, `연 누계 ${ty.annual_cnt} · ${ty.half_cnt} · ${ty.sick_cnt}회`], [isFinal ? '최종 승인 대기' : canManage ? '팀 승인 대기' : '내 신청 대기', `${rows.filter(l => l.status === 'pending' && (isFinal ? true : canManage ? (!l.team_approved_at && !['late','absent'].includes(l.type)) : l.user_id === me.id)).length}건`, isFinal ? `팀승인 안 된 건 ${rows.filter(l => l.status === 'pending' && !l.team_approved_at).length}` : '']].map(([l, v, d]) => (
           <div key={l} className="card" style={{ padding: '14px 18px' }}><div style={{ fontSize: 12, color: 'var(--muted)' }}>{l}</div><div style={{ fontSize: 24, fontWeight: 800 }}>{v}</div><div style={{ fontSize: 12, color: 'var(--muted)' }}>{d}</div></div>))}
       </div>}
+      <div className="card">
+        <h3 style={{ margin: '0 0 12px', fontSize: 15 }}>휴가 달력 <span style={{ fontSize: 12, color: 'var(--muted)', fontWeight: 400 }}>{one ? one.name + ' · ' : ''}{Number(month.slice(5))}월({range[0].slice(5).replace('-', '/')}~{range[1].slice(5).replace('-', '/')}) · 진한 글씨 = 승인 · 흐린 글씨 = 대기 · 지각은 표시 안 함</span></h3>
+        <div style={{ overflowX: 'auto' }}><div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(110px, 1fr))', border: '1px solid var(--line)', borderRadius: 8, overflow: 'hidden', minWidth: 770 }}>
+          {['일', '월', '화', '수', '목', '금', '토'].map((w, i) => <div key={w} style={{ padding: '6px 8px', fontSize: 12, fontWeight: 700, background: 'var(--bg)', color: i === 0 ? 'var(--bad)' : i === 6 ? '#175CD3' : 'var(--muted)', borderBottom: '1px solid var(--line)' }}>{w}</div>)}
+          {calDays.map((d, i) => { const inR = d >= range[0] && d <= range[1]; const w = i % 7; const xs = inR ? (offBy[d] ?? []) : []; return (
+            <div key={d} style={{ minHeight: 78, padding: '5px 7px', borderTop: i >= 7 ? '1px solid var(--line)' : undefined, borderLeft: w ? '1px solid var(--line)' : undefined, background: !inR ? 'var(--bg)' : (w === 0 || w === 6) ? '#FAFAFB' : undefined, outline: d === today ? '2px solid var(--accent)' : undefined, outlineOffset: -2 }}>
+              <div style={{ fontSize: 12, fontWeight: d === today ? 800 : 600, color: !inR ? 'var(--line)' : d === today ? 'var(--accent)' : w === 0 ? 'var(--bad)' : w === 6 ? '#175CD3' : 'var(--muted)', marginBottom: 3 }}>{Number(d.slice(8)) === 1 || d === range[0] ? `${Number(d.slice(5, 7))}/${Number(d.slice(8))}` : Number(d.slice(8))}{d === today && ' 오늘'}</div>
+              {xs.map(x => <div key={x.id} title={`${x.name} ${leaveName[x.type]}${x.pending ? ' (승인 대기)' : ''}`} style={{ fontSize: 12, lineHeight: 1.45, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: offCol[x.type] ?? 'inherit', opacity: x.pending ? 0.55 : 1, fontWeight: x.pending ? 400 : 700 }}>{x.name} <span style={{ fontWeight: 400 }}>{leaveName[x.type]}{x.pending ? ' · 대기' : ''}</span></div>)}
+            </div>); })}
+        </div></div>
+      </div>
       {!one && <div className="card">
         <h3 style={{ margin: '0 0 12px', fontSize: 15 }}>근태 누계 <span style={{ fontSize: 12, color: 'var(--muted)', fontWeight: 400 }}>각 칸 <b>{Number(month.slice(5))}월({range[0].slice(5).replace('-', '/')}~{range[1].slice(5).replace('-', '/')})</b> / {today.slice(0, 4)}년 · 승인 건만</span></h3>
         <div style={{ overflowX: 'auto' }}><table>
