@@ -25,6 +25,8 @@ export default function LeaveClient({ me, people, leaves, monthly, yearly, teams
   const rows = leaves.filter(l => us.some(u => u.id === l.user_id) && (one ? true : l.status === 'pending' || (l.start_date >= range[0] && l.start_date <= range[1])));
   const nav = (m: string, u: string) => r.push(`/leave?m=${m}&u=${u}`);
   const curBm = Number(month.slice(0, 4)) === Number(today.slice(0, 4)) ? Number(today.slice(5, 7)) + (Number(today.slice(8, 10)) >= 21 ? 1 : 0) : 12; const months = Array.from({ length: Math.min(12, curBm) }, (_, i) => `${today.slice(0, 4)}-${String(i + 1).padStart(2, '0')}`);
+  if (today.slice(5) >= '12-21') months.push(`${Number(today.slice(0, 4)) + 1}-01`);   // 12/21 부터는 다음 해 1월(12/21~1/20) — 이게 없으면 「1월」이 올해 1월(작년 12/21~)로 열린다
+  const mLabel = (m: string) => (m.slice(0, 4) !== today.slice(0, 4) ? `${m.slice(2, 4)}년 ` : '') + `${Number(m.slice(5))}월`;
   const tgt = one ?? people.find(p => p.id === me.id) ?? pool[0];
   const tm = z(tgt && M(tgt.id)), ty = z(tgt && Y(tgt.id));
   // 휴가 달력 — 고른 달(21일~20일)에 누가 언제 쉬는지. 승인 = 진하게, 대기 = 흐리게. 지각 · 취소 · 반려는 안 넣음
@@ -41,7 +43,7 @@ export default function LeaveClient({ me, people, leaves, monthly, yearly, teams
     <div style={{ display: 'grid', gap: 18 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <h1 style={{ fontSize: 20, margin: 0 }}>근태</h1>
-        <select value={month} onChange={e => nav(e.target.value, selUser)} style={{ width: 170 }}>{months.map(m => <option key={m} value={m}>{Number(m.slice(5))}월 ({m === month ? range[0].slice(5).replace('-', '/') + '~' + range[1].slice(5).replace('-', '/') : '21일~20일'})</option>)}</select>
+        <select value={month} onChange={e => nav(e.target.value, selUser)} style={{ width: 170 }}>{months.map(m => <option key={m} value={m}>{mLabel(m)} ({m === month ? range[0].slice(5).replace('-', '/') + '~' + range[1].slice(5).replace('-', '/') : '21일~20일'})</option>)}</select>
         {canManage && <select value={selUser} onChange={e => nav(month, e.target.value)} style={{ width: 200 }}><option value="all">{canSeeAll ? '전체 인원' : '팀 전체'}</option>{pool.map(p => <option key={p.id} value={p.id}>{p.name} · {teams.find(t => t.id === p.team_id)?.name ?? '-'}</option>)}</select>}
         {msg && <span style={{ fontSize: 13, color: msg.includes('실패') || msg.includes('부족') || msg.includes('권한') ? 'var(--bad)' : 'var(--ok)' }}>{msg}</span>}
       </div>
@@ -50,7 +52,7 @@ export default function LeaveClient({ me, people, leaves, monthly, yearly, teams
           <div key={l} className="card" style={{ padding: '14px 18px' }}><div style={{ fontSize: 12, color: 'var(--muted)' }}>{l}</div><div style={{ fontSize: 24, fontWeight: 800 }}>{v}</div><div style={{ fontSize: 12, color: 'var(--muted)' }}>{d}</div></div>))}
       </div>}
       <div className="card">
-        <h3 style={{ margin: '0 0 12px', fontSize: 15 }}>휴가 달력 <span style={{ fontSize: 12, color: 'var(--muted)', fontWeight: 400 }}>{one ? one.name + ' · ' : ''}{Number(month.slice(5))}월({range[0].slice(5).replace('-', '/')}~{range[1].slice(5).replace('-', '/')}) · 진한 글씨 = 승인 · 흐린 글씨 = 대기 · 지각은 표시 안 함</span></h3>
+        <h3 style={{ margin: '0 0 12px', fontSize: 15 }}>휴가 달력 <span style={{ fontSize: 12, color: 'var(--muted)', fontWeight: 400 }}>{one ? one.name + ' · ' : ''}{Number(month.slice(5))}월({range[0].replace(/-/g, '.')}~{range[1].replace(/-/g, '.')}) · 진한 글씨 = 승인 · 흐린 글씨 = 대기 · 지각은 표시 안 함</span></h3>
         <div style={{ overflowX: 'auto' }}><div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(110px, 1fr))', border: '1px solid var(--line)', borderRadius: 8, overflow: 'hidden', minWidth: 770 }}>
           {['일', '월', '화', '수', '목', '금', '토'].map((w, i) => <div key={w} style={{ padding: '6px 8px', fontSize: 12, fontWeight: 700, background: 'var(--bg)', color: i === 0 ? 'var(--bad)' : i === 6 ? '#175CD3' : 'var(--muted)', borderBottom: '1px solid var(--line)' }}>{w}</div>)}
           {calDays.map((d, i) => { const inR = d >= range[0] && d <= range[1]; const w = i % 7; const xs = inR ? (offBy[d] ?? []) : []; return (
