@@ -107,12 +107,33 @@ async function cleanup(sb: Sb, day: string) {
 export const kstNow = kst;
 
 export type DropRow = { keyword: string; mall: string; url: string; title: string; rank_prev: number; rank_now: number; prev_day: string; phone: string; email: string; src: string; lead_status: string; company: string; rep: string; store_url: string; biz_no: string };
-/** 그날 하락 업체 전부 + 이미 갖고 있는 연락처 (0111 lead_drop_contacts — 함수가 없으면 연락처 없이) */
-export async function dropsWithContacts(sb: Sb, day: string): Promise<{ rows: DropRow[]; hasFn: boolean }> {
-  const all: any[] = []; for (let i = 0; i < 30; i++) { const { data } = await sb.from('lead_kw_drop').select('keyword,mall,url,title,rank_prev,rank_now,prev_day').eq('day', day).order('keyword').order('rank_prev').range(i * 1000, i * 1000 + 999); all.push(...(data ?? [])); if ((data ?? []).length < 1000) break; }
-  const by = new Map<string, any>(); let hasFn = true;
-  for (let i = 0; i < 30; i++) { const { data, error } = await sb.rpc('lead_drop_contacts', { p_day: day }).range(i * 1000, i * 1000 + 999); if (error) { hasFn = false; break; } (data ?? []).forEach((x: any) => by.set(x.mall, x)); if ((data ?? []).length < 1000) break; }
-  return { hasFn, rows: all.map(d => { const c = by.get(d.mall); return { ...d, phone: c?.phone ?? '', email: c?.email ?? '', src: c?.src ?? '', lead_status: c?.lead_status ?? '', company: c?.company ?? '', rep: c?.rep ?? '', store_url: c?.store_url ?? '', biz_no: c?.biz_no ?? '' }; }) };
+/** 잠깐 저장 — 같은 서버에서 ttl 안에 같은 것을 또 물으면 DB에 다시 가지 않는다 (동시에 온 요청도 한 번만 조회). 실패한 결과는 저장하지 않는다 */
+const _memo = new Map<string, { at: number; p: Promise<any> }>();
+export function memo<T>(key: string, ttlMs: number, fn: () => Promise<T>, bad?: (v: T) => boolean): Promise<T> {
+  const h = _memo.get(key); if (h && Date.now() - h.at < ttlMs) return h.p;
+  if (_memo.size > 40) { const now = Date.now(); _memo.forEach((v, k) => { if (now - v.at > 600000) _memo.delete(k); }); }
+  const p = fn(); _memo.set(key, { at: Date.now(), p });
+  p.then(v => { if (bad?.(v) && _memo.get(key)?.p === p) _memo.delete(key); }, () => { if (_memo.get(key)?.p === p) _memo.delete(key); });
+  return p;
+}
+const noFn = (e: any) => e?.code === 'PGRST202' || e?.code === '42883' || /could not find the function/i.test(String(e?.message ?? ''));
+/** 표를 돌려주는 함수 전체 받기 — 1,000줄씩 나눠 받으면 그때마다 함수가 처음부터 다시 돌아 느리다. 한 번에 받는 <fn>_all (0129) 을 먼저 쓰고, 없을 때만 예전처럼 나눠 받는다 */
+export async function rpcRows(sb: Sb, fn: string, args: Record<string, any>, maxPages = 30): Promise<{ rows: any[]; error: string | null }> {
+  const one = await sb.rpc(fn + '_all', args);
+  if (!one.error) return { rows: Array.isArray(one.data) ? one.data : [], error: null };
+  if (!noFn(one.error)) return { rows: [], error: one.error.message };
+  const rows: any[] = [];
+  for (let i = 0; i < maxPages; i++) { const { data, error } = await sb.rpc(fn, args).range(i * 1000, i * 1000 + 999); if (error) return { rows: [], error: error.message }; rows.push(...(data ?? [])); if ((data ?? []).length < 1000) break; }
+  return { rows, error: null };
+}
+/** 그날 하락 업체 전부 + 이미 갖고 있는 연락처 (0111 lead_drop_contacts — 함수가 없으면 연락처 없이). 무거워서 1분 저장 */
+export function dropsWithContacts(sb: Sb, day: string): Promise<{ rows: DropRow[]; hasFn: boolean }> {
+  return memo('drops:' + day, 60000, async () => {
+    const list = async () => { const all: any[] = []; for (let i = 0; i < 30; i++) { const { data } = await sb.from('lead_kw_drop').select('keyword,mall,url,title,rank_prev,rank_now,prev_day').eq('day', day).order('keyword').order('rank_prev').range(i * 1000, i * 1000 + 999); all.push(...(data ?? [])); if ((data ?? []).length < 1000) break; } return all; };
+    const [all, c] = await Promise.all([list(), rpcRows(sb, 'lead_drop_contacts', { p_day: day })]);
+    const by = new Map<string, any>(); c.rows.forEach((x: any) => by.set(x.mall, x)); const hasFn = !c.error;
+    return { hasFn, rows: all.map(d => { const c = by.get(d.mall); return { ...d, phone: c?.phone ?? '', email: c?.email ?? '', src: c?.src ?? '', lead_status: c?.lead_status ?? '', company: c?.company ?? '', rep: c?.rep ?? '', store_url: c?.store_url ?? '', biz_no: c?.biz_no ?? '' }; }) };
+  }, v => !v.hasFn);
 }
 export const LEAD_ST: Record<string, string> = { new: '콜 리스트 대기', assigned: '배분됨', called: '부재', interested: '관심', rejected: '거절', won: '계약', excluded: '제외' };
 

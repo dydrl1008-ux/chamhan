@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation';
 import { createClient } from '@supabase/supabase-js';
 import { getProfile } from '@/lib/auth/session';
 import { PageHeader, Section, Empty } from '@/components/ui';
-import { leadRankCfg, kstNow, rankIn, RECHECK_MIN, callsFor, assignedFor, dropsWithContacts, mallLookup, claimsFor, CLAIM_DAYS, LOW_COV, LOW_MIN_MALLS, LEAD_ST, START_HM, END_HM, MAX_FAIL, PAGE1, MIN_DROP, type Item } from '@/lib/leadRank';
+import { leadRankCfg, kstNow, rankIn, RECHECK_MIN, callsFor, assignedFor, dropsWithContacts, memo, rpcRows, mallLookup, claimsFor, CLAIM_DAYS, LOW_COV, LOW_MIN_MALLS, LEAD_ST, START_HM, END_HM, MAX_FAIL, PAGE1, MIN_DROP, type Item } from '@/lib/leadRank';
 import Client from './Client';
 import ClaimBtn from './ClaimBtn';
 import RecheckBtn from './RecheckBtn';
@@ -57,16 +57,17 @@ export default async function Page({ searchParams }: { searchParams: { kw?: stri
   const grid: Item[] = [...rows, ...gone];
   const look = sel && cur ? await mallLookup(sb, grid.map(x => x.m)) : new Map<string, { phone: string; email: string; src: string; biz: string }>();
   // 누가 들고 있는지 — 다른 직원이 가져간 업체는 숨긴다 (총괄·대표는 전부 보고, 본인 것은 표시만)
-  const claims = await claimsFor(sb, sel ? grid.map(x => x.m) : dropAll.map(d => d.mall));
-  const asg = await assignedFor(sb, sel ? grid.map(x => x.m) : dropAll.map(d => d.mall));   // 오늘의 콜 리스트로 오늘 다른 직원에게 배분된 업체도 숨긴다
-  const calls = await callsFor(sb, sel ? grid.map(x => x.m) : dropAll.map(d => d.mall)); const meC = { id: p.id, boss };
+  const mallsQ = sel ? grid.map(x => x.m) : dropAll.map(d => d.mall);
+  const [claims, asg, calls] = await Promise.all([claimsFor(sb, mallsQ), assignedFor(sb, mallsQ), callsFor(sb, mallsQ)]);   // 가져감 · 오늘 배분(다른 직원에게 배분된 업체도 숨긴다) · 통화 결과 — 늘 지금 값, 셋을 동시에
+  const meC = { id: p.id, boss };
   // 키워드별 미연락 — 그 키워드 순위표의 몰 수(전화 유무와 무관)에서, 이미 결과를 남겼거나 누가 가져간 몰 수를 뺀다 (0119 lead_kw_done)
-  { const doneBy = new Map<string, number>(); let okFn = true;
-    for (let i = 0; i < 8; i++) { const { data, error } = await sb.rpc('lead_kw_done', { p_day: day }).range(i * 1000, i * 1000 + 999); if (error) { okFn = false; break; } (data ?? []).forEach((x: any) => doneBy.set(x.keyword, x.done ?? 0)); if ((data ?? []).length < 1000) break; }
-    // 오픈마켓·대형몰 수는 하루 동안 거의 안 바뀌고 계산이 무거워 30분 저장해 둔다 (0120 lead_kw_big)
-    const bigRows = okFn ? await unstable_cache(async (d: string) => { const out: [string, number][] = [];
-      for (let i = 0; i < 8; i++) { const { data, error } = await sb.rpc('lead_kw_big', { p_day: d, p_big: BIG_MALLS }).range(i * 1000, i * 1000 + 999); if (error) throw new Error(error.message); (data ?? []).forEach((x: any) => out.push([x.keyword, x.big ?? 0])); if ((data ?? []).length < 1000) break; }
-      return out; }, ['lead-kw-big'], { revalidate: 1800 })(day).catch(() => null) : null;
+  { const doneBy = new Map<string, number>();
+    // 둘 다 무겁다 — 미연락 수는 1분, 오픈마켓·대형몰 수는 30분 저장해 두고 동시에 받는다 (0119 lead_kw_done · 0120 lead_kw_big · 한 번에 받기 0129)
+    const [dn, bigRows] = await Promise.all([
+      memo('kwdone:' + day, 60000, () => rpcRows(sb, 'lead_kw_done', { p_day: day }, 8), v => !!v.error),
+      unstable_cache(async (d: string) => { const r = await rpcRows(sb, 'lead_kw_big', { p_day: d, p_big: BIG_MALLS }, 8); if (r.error) throw new Error(r.error); return r.rows.map((x: any) => [x.keyword, x.big ?? 0] as [string, number]); }, ['lead-kw-big'], { revalidate: 1800 })(day).catch(() => null),
+    ]);
+    let okFn = !dn.error; dn.rows.forEach((x: any) => doneBy.set(x.keyword, x.done ?? 0));
     const bigBy = new Map(bigRows ?? []); if (!bigRows) okFn = false;
     list.forEach(k => { k.open = okFn && k.malls > 0 ? Math.max(0, k.malls - (bigBy.get(k.keyword) ?? 0) - (doneBy.get(k.keyword) ?? 0)) : -1; }); }
   // 하락 업체 순서 — 영업사원은 사람마다 다른 순서(그날 하루는 고정)로 섞어 같은 업체에 몰리지 않게 한다. 총괄·대표는 순위 높던 순
