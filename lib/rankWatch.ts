@@ -40,6 +40,27 @@ export async function importOnce(): Promise<string> {
   await mark(`${new Date().toISOString()} ${rows.length}`); return `imported ${rows.length}`;
 }
 
+/** 화면 순서 계산에 쓰는 칸 */
+export type WatchOrd = { id: string; user_id: string; group_name: string | null; group_order: number | null; sort_order: number | null };
+const gname = (v: string | null | undefined) => v?.trim() || GROUP_NONE;
+const cmpStr = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+/** 화면 순서를 여기 한 곳에서 정한다 (목록 · 리포트 · 순서 저장이 모두 이 순서를 쓴다).
+ *  - 상품: 업체 안에서 sort_order → id. 업체 순서값(group_order)은 보지 않는다
+ *  - 업체: 그 업체 상품들이 가장 많이 가진 업체 순서값(없으면 맨 뒤) → 맨 앞 상품의 sort_order → 그 상품 id
+ *  한 업체 안에 업체 순서값이 섞여 있어도(나중에 추가한 상품은 값이 비어 있고, 다른 업체에서 옮겨 온 상품은 예전 업체 값을 달고 있을 수 있다)
+ *  업체 안 순서가 그 값에 끌려가지 않게 한다 — 예전에는 DB 정렬(group_order → sort_order)을 그대로 써서, 순서를 바꿔 저장해도 새로 읽으면 제자리로 돌아갔다 */
+export function watchGroups<T extends WatchOrd>(items: T[]): { user_id: string; name: string; go: number | null; items: T[] }[] {
+  const m = new Map<string, { user_id: string; name: string; go: number | null; items: T[] }>();
+  for (const x of items) { const name = gname(x.group_name); const k = `${x.user_id}|${name}`; let g = m.get(k); if (!g) { g = { user_id: x.user_id, name, go: null, items: [] }; m.set(k, g); } g.items.push(x); }
+  const out = [...m.values()];
+  for (const g of out) {
+    g.items.sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || cmpStr(String(a.id), String(b.id)));
+    const cnt = new Map<number, number>(); for (const x of g.items) if (x.group_order != null) cnt.set(x.group_order, (cnt.get(x.group_order) ?? 0) + 1);
+    let n = 0; for (const [v, c] of cnt) if (c > n || (c === n && g.go != null && v < g.go)) { g.go = v; n = c; }
+  }
+  return out.sort((a, b) => (a.go == null ? 1 : 0) - (b.go == null ? 1 : 0) || (a.go ?? 0) - (b.go ?? 0) || (a.items[0].sort_order ?? 0) - (b.items[0].sort_order ?? 0) || cmpStr(String(a.items[0].id), String(b.items[0].id)));
+}
+
 /** 항목 + 현재 순위. users 를 주면 그 사람들 것만, 비우면 전체 */
 export async function watchRows(users?: string[]): Promise<WatchRow[]> {
   if (users && !users.length) return []; const wh = supabaseAdmin();
@@ -52,7 +73,7 @@ export async function watchRows(users?: string[]): Promise<WatchRow[]> {
     if (error) ({ data } = await wh.from('rank_watch_ranks').select('watch_id,cur_rank,cur_at,prev_rank,title,store').in('watch_id', ids.slice(i, i + 300)) as any);   // 0098 실행 전
     for (const r of data ?? []) rk.set(r.watch_id, r); }
   const uids = [...new Set(items.map(x => x.user_id))]; const nm = new Map<string, string>(); if (uids.length) { const { data } = await wh.from('profiles').select('id,name').in('id', uids); for (const p of data ?? []) nm.set(p.id, p.name); }
-  return items.map(x => { const o = rk.get(String(x.id)); const cur = o && o.cur_rank > 0 ? o.cur_rank : null, prev = o && o.prev_rank > 0 ? o.prev_rank : null;
+  return watchGroups(items).flatMap(g => g.items).map(x => { const o = rk.get(String(x.id)); const cur = o && o.cur_rank > 0 ? o.cur_rank : null, prev = o && o.prev_rank > 0 ? o.prev_rank : null;
     const trend = !o?.cur_at ? '미수집' : o.prev_rank == null ? 'NEW' : !cur && !prev ? '변동 없음' : !cur ? '이탈' : !prev ? '진입' : cur === prev ? '변동 없음' : cur < prev ? '상승' : '하락';
     return { id: x.id, user_id: x.user_id, owner: nm.get(x.user_id) ?? '', group: x.group_name?.trim() || GROUP_NONE, keyword: x.keyword, title: o?.title || x.title, store: o?.store || x.store, url: x.url, memo: x.memo, cur_rank: cur, cur_at: o?.cur_at ?? null, prev_rank: prev, diff: cur && prev ? prev - cur : null, trend, active: true, q_status: null, mid: x.mid, mid_type: x.mid_type, cmp_mid: x.mid_type === '원부' ? x.mid : null, image_url: x.image_url, click: o?.cur_click ?? null, prev_click: o?.prev_click ?? null, sale: o?.cur_sale ?? null, prev_sale: o?.prev_sale ?? null, quality: o?.cur_quality ?? null, prev_quality: o?.prev_quality ?? null }; });
 }
@@ -170,18 +191,77 @@ export async function addWatchBulk(p: { userId: string; rows: { url: string; key
   const prods = new Set(ins.map((w: any) => `${w.mid_type}|${w.mid}`)).size;
   return { ok: true, n: ins.length, msg: `${ins.length}개 등록 (상품 ${prods}개)${first}${dup ? ` · 이미 있던 ${dup}개 제외` : ''}${badUrl ? ` · 주소를 읽지 못한 ${badUrl}줄 제외` : ''}${insErr ? ` · 일부는 등록하지 못했습니다(${insErr}) — 같은 내용을 다시 넣으면 빠진 것만 들어갑니다` : ''}` };
 }
-export async function setWatchGroup(ids: string[], group: string): Promise<{ ok: boolean; msg: string }> {
-  const g = group.trim() && group.trim() !== GROUP_NONE ? group.trim() : null; const { error } = await supabaseAdmin().from('rank_watch_items').update({ group_name: g }).in('id', ids);
-  return error ? { ok: false, msg: error.message } : { ok: true, msg: `${ids.length}건 → ${g ?? GROUP_NONE}` };
+// ── 순서 저장 · 업체 이동 — 한 사람의 항목을 읽어 「화면에 보일 최종 순서」를 먼저 정한 다음, 지금 값과 다른 칸만 고친다 ──
+type Want = { group_name: string | null; group_order: number; sort_order: number };
+/** 한 사람의 항목 (순서 계산에 필요한 칸만) */
+async function ownItems(wh: any, userId: string): Promise<WatchOrd[]> {
+  const out: WatchOrd[] = [];
+  for (let off = 0; ; off += 1000) { const { data, error } = await wh.from('rank_watch_items').select('id,user_id,group_name,group_order,sort_order').eq('user_id', userId).eq('active', true).order('id').range(off, off + 999); if (error) throw new Error(needSql(error.message)); out.push(...(data ?? [])); if ((data ?? []).length < 1000) break; }
+  return out;
+}
+/** 업체 순서값 정하기 — 지금 값이 이미 「업체마다 한 값 · 보이는 순서대로 커지는 값」이면 그대로 두고(고칠 줄이 없다), 아니면 10, 20, 30 … 으로 새로 매긴다.
+ *  상품이 없는 업체(옮겨 갈 새 업체)는 앞 업체 값 + 10 */
+function groupNumbers(gs: { items: WatchOrd[] }[]): number[] {
+  const out: number[] = []; let last = 0;
+  for (const g of gs) {
+    if (!g.items.length) { last += 10; out.push(last); continue; }
+    const v = g.items[0].group_order; if (v == null || v <= last || g.items.some(x => x.group_order !== v)) return gs.map((_, i) => (i + 1) * 10);
+    out.push(v); last = v;
+  }
+  return out;
+}
+/** 지금 값과 다른 칸만 고친다. 업체 순서값만 다른 줄은 같은 값끼리 묶어 한 번에, 나머지는 한 줄씩 — 8개씩 동시에 */
+async function applyOrder(wh: any, userId: string, cur: WatchOrd[], want: Map<string, Want>): Promise<string> {
+  const jobs: (() => PromiseLike<{ error: any }>)[] = []; const byGo = new Map<number, string[]>();
+  for (const x of cur) {
+    const w = want.get(x.id); if (!w) continue;
+    const dName = w.group_name !== x.group_name, dGo = w.group_order !== x.group_order, dSo = w.sort_order !== x.sort_order;
+    if (dName || dSo) { const patch: Record<string, unknown> = {}; if (dName) patch.group_name = w.group_name; if (dGo) patch.group_order = w.group_order; if (dSo) patch.sort_order = w.sort_order; jobs.push(() => wh.from('rank_watch_items').update(patch).eq('id', x.id).eq('user_id', userId)); }
+    else if (dGo) byGo.set(w.group_order, [...(byGo.get(w.group_order) ?? []), x.id]);
+  }
+  for (const [v, ids] of byGo) for (let i = 0; i < ids.length; i += 150) jobs.push(() => wh.from('rank_watch_items').update({ group_order: v }).eq('user_id', userId).in('id', ids.slice(i, i + 150)));
+  for (let i = 0; i < jobs.length; i += 8) { const rs = await Promise.all(jobs.slice(i, i + 8).map(j => j())); const bad = rs.find(r => r?.error); if (bad) return needSql(String(bad.error?.message ?? bad.error)); }
+  return '';
+}
+/** 업체 이동 — 옮긴 상품은 옮겨 간 업체의 맨 아래에 붙는다 (before 를 주면 그 상품 자리로 들어간다). 본인 담당(userId) 항목만.
+ *  옮기는 상품이 예전 업체의 순서값을 달고 가면 새 업체 안에서 맨 위·맨 아래에 박히고 업체 카드 자리까지 흔들리므로, 업체 순서값·상품 순서값을 함께 맞춘다 */
+export async function setWatchGroup(p: { userId: string; ids: string[]; group: string; before?: string | null }, deps: { wh?: any } = {}): Promise<{ ok: boolean; msg: string }> {
+  const wh = deps.wh ?? supabaseAdmin(); const t = String(p.group ?? '').trim(); const target = t && t !== GROUP_NONE ? t : GROUP_NONE; const name = target === GROUP_NONE ? null : target;
+  let all: WatchOrd[]; try { all = await ownItems(wh, p.userId); } catch (e: any) { return { ok: false, msg: e?.message ?? String(e) }; }
+  const asked = new Set((p.ids ?? []).map(String)); const gs = watchGroups(all);
+  const mine = gs.flatMap(g => g.items).filter(x => asked.has(String(x.id)));   // 화면 순서대로
+  if (!mine.length) return { ok: false, msg: '본인 담당 건만 옮길 수 있습니다' };
+  const moved = p.before ? mine : mine.filter(x => gname(x.group_name) !== target);
+  if (!moved.length) return { ok: false, msg: `이미 「${target}」에 있는 상품입니다 — 옮길 업체명을 바꿔 주세요` };
+  const mv = new Set(moved.map(x => x.id));
+  const next = gs.map(g => ({ name: g.name, items: g.items.filter(x => !mv.has(x.id)) })).filter(g => g.items.length || g.name === target);   // 상품이 다 빠진 업체는 뺀다
+  let ti = next.findIndex(g => g.name === target); if (ti < 0) { next.push({ name: target, items: [] }); ti = next.length - 1; }   // 새 업체는 맨 뒤
+  const nums = groupNumbers(next); const want = new Map<string, Want>();
+  next.forEach((g, gi) => { for (const x of g.items) want.set(x.id, { group_name: x.group_name, group_order: nums[gi], sort_order: x.sort_order ?? 0 }); });
+  const stay = next[ti].items; const at = p.before ? stay.findIndex(x => String(x.id) === String(p.before)) : -1;
+  if (at >= 0) [...stay.slice(0, at), ...moved, ...stay.slice(at)].forEach((x, k) => want.set(x.id, { group_name: mv.has(x.id) ? name : x.group_name, group_order: nums[ti], sort_order: (k + 1) * 100 }));
+  else { let so = stay.reduce((a, x) => Math.max(a, x.sort_order ?? 0), 0); for (const x of moved) want.set(x.id, { group_name: name, group_order: nums[ti], sort_order: (so += 100) }); }
+  const err = await applyOrder(wh, p.userId, all, want);
+  return err ? { ok: false, msg: err } : { ok: true, msg: `${moved.length}건 → ${target}` };
 }
 export async function removeWatch(ids: string[]): Promise<{ ok: boolean; msg: string }> {
   const { error } = await supabaseAdmin().from('rank_watch_items').update({ active: false }).in('id', ids); return error ? { ok: false, msg: error.message } : { ok: true, msg: `${ids.length}건 삭제` };
 }
-export async function saveWatchOrder(p: { userId: string; groups?: string[]; items?: string[] }): Promise<{ ok: boolean; msg: string }> {
-  const wh = supabaseAdmin();
-  if (p.groups) for (let i = 0; i < p.groups.length; i++) { const g = p.groups[i]; const q = wh.from('rank_watch_items').update({ group_order: (i + 1) * 10 }).eq('user_id', p.userId); const { error } = g === GROUP_NONE ? await q.is('group_name', null) : await q.eq('group_name', g); if (error) return { ok: false, msg: error.message }; }
-  if (p.items) { let i = 0; for (const id of p.items) { const { error } = await wh.from('rank_watch_items').update({ sort_order: (++i) * 100 }).eq('id', id).eq('user_id', p.userId); if (error) return { ok: false, msg: error.message }; } }
-  return { ok: true, msg: '순서 저장' };
+/** 끌어서 바꾼 순서 저장 — groups: 업체 이름을 새 순서대로 / items: 한 업체의 상품 id 를 새 순서대로.
+ *  어느 쪽이든 업체 순서값을 지금 화면 순서로 맞춰 둔다 (값이 비어 있거나 섞인 채로 두면, 상품 순서만 바꿔도 다음에 읽을 때 업체 카드 자리가 바뀐다) */
+export async function saveWatchOrder(p: { userId: string; groups?: string[]; items?: string[] }, deps: { wh?: any } = {}): Promise<{ ok: boolean; msg: string }> {
+  const wh = deps.wh ?? supabaseAdmin();
+  let all: WatchOrd[]; try { all = await ownItems(wh, p.userId); } catch (e: any) { return { ok: false, msg: e?.message ?? String(e) }; }
+  let gs = watchGroups(all);
+  if (p.groups?.length) { const pos = new Map<string, number>(); p.groups.forEach((g, i) => { const k = gname(g); if (!pos.has(k)) pos.set(k, i); });
+    gs = [...gs].sort((a, b) => (pos.get(a.name) ?? 1e9) - (pos.get(b.name) ?? 1e9)); }   // 목록에 없는 업체는 지금 순서대로 뒤에 (sort 는 같은 값끼리 원래 순서를 지킨다)
+  const nums = groupNumbers(gs); const want = new Map<string, Want>();
+  gs.forEach((g, gi) => { for (const x of g.items) want.set(x.id, { group_name: x.group_name, group_order: nums[gi], sort_order: x.sort_order ?? 0 }); });
+  if (p.items?.length) { const pos = new Map<string, number>(); p.items.forEach((id, i) => { if (!pos.has(String(id))) pos.set(String(id), i); });
+    for (const g of gs) { if (!g.items.some(x => pos.has(String(x.id)))) continue;   // 받은 상품이 들어 있는 업체만 다시 매긴다. 목록에 없는 상품(그사이 추가된 것)은 지금 순서대로 뒤에
+      [...g.items].sort((a, b) => (pos.get(String(a.id)) ?? 1e9) - (pos.get(String(b.id)) ?? 1e9)).forEach((x, k) => { want.get(x.id)!.sort_order = (k + 1) * 100; }); } }
+  const err = await applyOrder(wh, p.userId, all, want);
+  return err ? { ok: false, msg: err } : { ok: true, msg: '순서 저장' };
 }
 
 /** 자동 조회 — 매일(주말 포함) 10시·14시. 이번 회차에 아직 안 찍힌 항목만 키워드별로 조회, 다 끝나면 급하락 알림 */

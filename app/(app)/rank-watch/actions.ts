@@ -33,12 +33,12 @@ export async function addBulk(rows: { url: string; keywords: string[]; group: st
   const r = await addWatchBulk({ userId: me.id, rows: rows.slice(0, BULK_MAX).map(x => ({ url: String(x?.url ?? ''), keywords: Array.isArray(x?.keywords) ? x.keywords.slice(0, 200).map(k => String(k ?? '')) : [], group: String(x?.group ?? ''), memo: String(x?.memo ?? '') })) });
   if (r.n > 0) revalidatePath('/rank-watch'); return { ok: r.ok, msg: r.msg };
 }
-/** 업체 이동 (내 계정 담당 건만) */
-export async function moveGroup(ids: string[], group: string): Promise<R> {
+/** 업체 이동 (내 계정 담당 건만 — 본인 항목인지는 setWatchGroup 이 확인한다). before 를 주면 그 상품 자리로, 없으면 옮겨 간 업체 맨 아래로 */
+export async function moveGroup(ids: string[], group: string, before?: string | null): Promise<R> {
   const me = await getProfile(); if (!me) return { ok: false, msg: '로그인 필요' };
-  const mine = new Set((await watchRows([me.id])).map(w => w.id)); const ok = ids.filter(i => mine.has(i));
-  if (!ok.length) return { ok: false, msg: '본인 담당 건만 옮길 수 있습니다' };
-  const r = await setWatchGroup(ok, group); if (r.ok) revalidatePath('/rank-watch'); return r;
+  if (!Array.isArray(ids) || !ids.length) return { ok: false, msg: '옮길 상품이 없습니다' };
+  const r = await setWatchGroup({ userId: me.id, ids: ids.slice(0, 500).map(String), group: String(group ?? ''), before: before ? String(before) : null });
+  if (r.ok) revalidatePath('/rank-watch'); return r;
 }
 export async function removeItems(ids: string[]): Promise<R> {
   const me = await getProfile(); if (!me) return { ok: false, msg: '로그인 필요' };
@@ -50,7 +50,8 @@ export async function removeItems(ids: string[]): Promise<R> {
 /** 드래그 순서 저장 (본인 계정 담당만) */
 export async function reorder(p: { groups?: string[]; items?: string[] }): Promise<R> {
   const me = await getProfile(); if (!me) return { ok: false, msg: '로그인 필요' };
-  const r = await saveWatchOrder({ userId: me.id, ...p }); if (r.ok) revalidatePath('/rank-watch'); return r;
+  const list = (v: unknown) => (Array.isArray(v) ? v.slice(0, 5000).map(String) : undefined);   // 받은 값에서 목록만 꺼낸다 — 담당자(userId)는 항상 로그인한 본인
+  const r = await saveWatchOrder({ userId: me.id, groups: list(p?.groups), items: list(p?.items) }); if (r.ok) revalidatePath('/rank-watch'); return r;
 }
 
 /** 업체(그룹) 추가 — 상품 없어도 목록에 뜸 */
