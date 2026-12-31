@@ -13,7 +13,7 @@ export default async function AttendancePage() {
   const [{ data: rows }, { data: people }, { data: leaves }, { data: lateSetting }, { data: corrections }] = await Promise.all([
     sb.from('attendance').select('id,user_id,work_date,check_in,check_out,is_late').gte('work_date', from).lte('work_date', today),
     sb.from('profiles').select('id,name,team_id,role,position').eq('is_active', true).neq('role', 'admin').order('team_id').order('name'),
-    sb.from('leave_requests').select('user_id,type,start_date,end_date,status,reason').lte('start_date', today).gte('end_date', today).neq('status', 'rejected').neq('status', 'cancelled'),
+    sb.from('leave_requests').select('user_id,type,start_date,end_date,status,reason').lte('start_date', today).gte('end_date', from).neq('status', 'rejected').neq('status', 'cancelled'),
     sb.from('app_settings').select('value').eq('key', 'late_after').maybeSingle(),
     sb.from('attendance_corrections').select('id,attendance_id,user_id,field,old_time,new_time,reason,status,created_at').order('id', { ascending: false }).limit(50),
   ]);
@@ -21,7 +21,8 @@ export default async function AttendancePage() {
   const days = Array.from({ length: 7 }, (_, i) => addDays(today, -i));
   const leaveName: Record<string, string> = { annual: '연차', half_am: '반차(오전)', half_pm: '반차(오후)', monthly: '월차', sick: '병가', absent: '무단결근', late: '지각', meeting: '미팅(외근)', etc: '기타' };
   const scope = (people ?? []).filter(u => u.role !== 'head');
-  const todayLv = (leaves ?? []).filter(l => scope.some(u => u.id === l.user_id));
+  // 휴가는 최근 7일에 걸친 것을 모두 읽는다 (아래 7일 표에 지난 날짜의 연차·반차도 보이게). 「당일 근태 이슈」는 오늘에 걸친 것만
+  const todayLv = (leaves ?? []).filter(l => l.start_date <= today && l.end_date >= today && scope.some(u => u.id === l.user_id));
   const noCheck = scope.filter(u => !rows?.find(r => r.user_id === u.id && r.work_date === today) && !todayLv.find(l => l.user_id === u.id && l.type !== 'late'));
   const nm = (id: string) => (people ?? []).find(u => u.id === id)?.name ?? '-';
   const cnt = (t: string[]) => todayLv.filter(l => t.includes(l.type)).length;
