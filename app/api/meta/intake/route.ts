@@ -25,7 +25,10 @@ async function agencyIn(sb: Sb, rows: any[]) {
   const list: AgencyRow[] = []; const seen = new Set<string>(); for (const r of rows) { const m = mapAgency(String(r?.tab ?? ''), Array.isArray(r?.cells) ? r.cells : []); if (m && !seen.has(m.ext_id)) { seen.add(m.ext_id); list.push(m); } }
   if (!list.length) return { ok: true, agency: true, added: 0 };
   const { data: have, error } = await sb.from('meta_agency_leads').select('ext_id').in('ext_id', list.map(r => r.ext_id)); if (error) return { ok: false, msg: /meta_agency_leads/.test(error.message) ? '0130 SQL 을 먼저 실행해 주세요' : error.message };
-  const old = new Set((have ?? []).map((r: any) => r.ext_id)); const fresh = list.filter(r => !old.has(r.ext_id)).sort((a, b) => a.received_at.localeCompare(b.received_at)); if (!fresh.length) return { ok: true, agency: true, added: 0 };
+  const old = new Set((have ?? []).map((r: any) => r.ext_id));
+  // 이미 메타팀 DB 에 들어가 있는 대행사 건(상담신청으로 옮겨 적혔던 줄, 접수 ID sub_metaform_…)은 그대로 두고 여기로 다시 받지 않는다 — 같은 문의가 두 곳에 생기지 않게
+  const { data: inTeam } = await sb.from('meta_leads').select('ext_id').in('ext_id', list.map(r => 'sub_metaform_' + r.ext_id)); for (const r of inTeam ?? []) old.add(String((r as any).ext_id).replace(/^sub_metaform_/, ''));
+  const fresh = list.filter(r => !old.has(r.ext_id)).sort((a, b) => a.received_at.localeCompare(b.received_at)); if (!fresh.length) return { ok: true, agency: true, added: 0 };
   const { error: e2 } = await sb.from('meta_agency_leads').insert(fresh); if (e2 && (e2 as any).code === '23505') return { ok: true, agency: true, added: 0, again: true }; if (e2) return { ok: false, msg: e2.message };
   try { const { data: us } = await sb.from('profiles').select('id').in('role', ['admin', 'head']).eq('is_active', true);
     if (us?.length) await sb.from('notifications').insert(us.map((u: any) => ({ user_id: u.id, kind: 'info', title: `새 대행사 문의 ${fresh.length}건`, body: fresh.slice(0, 10).map(r => `${r.kind} · ${r.campaign || '-'} · ${r.company || r.name}`).join('\n'), link: '/meta-db/agency' }))); } catch { /* 알림 실패는 무시 */ }
