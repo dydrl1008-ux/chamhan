@@ -6,7 +6,7 @@ import { NextResponse } from 'next/server';
 import { timingSafeEqual } from 'crypto';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { metaTeamId, metaIntakeOpen } from '@/lib/meta';
-import { mapIntake, type IntakeRow } from '@/lib/metaIntake';
+import { mapIntake, mapAgency, AGENCY_TABS, type IntakeRow, type AgencyRow } from '@/lib/metaIntake';
 export const dynamic = 'force-dynamic'; export const maxDuration = 30;
 const same = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 type Sb = ReturnType<typeof supabaseAdmin>;
@@ -20,10 +20,25 @@ async function alertFail(sb: Sb, msg: string, n: number) {
     if (us?.length) await sb.from('notifications').insert(us.map((u: any) => ({ user_id: u.id, kind: 'alert', title: '⚠️ 메타 자동 접수 실패', body: `시트에서 보낸 새 문의 ${n}건을 넣지 못했습니다 — ${msg.slice(0, 140)}`, link: '/meta-db' })));
   } catch { /* 알림 실패는 무시 */ }
 }
+/** 대행사 문의 넣기 — 같은 리드 ID 는 한 번만 */
+async function agencyIn(sb: Sb, rows: any[]) {
+  const list: AgencyRow[] = []; const seen = new Set<string>(); for (const r of rows) { const m = mapAgency(String(r?.tab ?? ''), Array.isArray(r?.cells) ? r.cells : []); if (m && !seen.has(m.ext_id)) { seen.add(m.ext_id); list.push(m); } }
+  if (!list.length) return { ok: true, agency: true, added: 0 };
+  const { data: have, error } = await sb.from('meta_agency_leads').select('ext_id').in('ext_id', list.map(r => r.ext_id)); if (error) return { ok: false, msg: /meta_agency_leads/.test(error.message) ? '0130 SQL 을 먼저 실행해 주세요' : error.message };
+  const old = new Set((have ?? []).map((r: any) => r.ext_id)); const fresh = list.filter(r => !old.has(r.ext_id)).sort((a, b) => a.received_at.localeCompare(b.received_at)); if (!fresh.length) return { ok: true, agency: true, added: 0 };
+  const { error: e2 } = await sb.from('meta_agency_leads').insert(fresh); if (e2 && (e2 as any).code === '23505') return { ok: true, agency: true, added: 0, again: true }; if (e2) return { ok: false, msg: e2.message };
+  try { const { data: us } = await sb.from('profiles').select('id').in('role', ['admin', 'head']).eq('is_active', true);
+    if (us?.length) await sb.from('notifications').insert(us.map((u: any) => ({ user_id: u.id, kind: 'info', title: `새 대행사 문의 ${fresh.length}건`, body: fresh.slice(0, 10).map(r => `${r.kind} · ${r.campaign || '-'} · ${r.company || r.name}`).join('\n'), link: '/meta-db/agency' }))); } catch { /* 알림 실패는 무시 */ }
+  return { ok: true, agency: true, added: fresh.length };
+}
 export async function POST(req: Request) {
   const secret = process.env.META_INTAKE_SECRET ?? ''; const got = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
   if (secret.length < 16 || !same(got, secret)) return NextResponse.json({ ok: false }, { status: 401 });
   const sb = supabaseAdmin(); try { await mark(sb, 'meta_intake_seen_at'); } catch { /* 감시용 기록 — 실패해도 접수는 계속 */ }
+  // 대행사 문의 탭에서 온 줄은 따로 받는다 (시간 제한 없음 · 메타팀 DB 와 섞지 않음 · 총괄·대표에게만 알림). 대행사 줄이 하나라도 있으면 이 요청은 대행사 전용으로 본다
+  let body0: any = null; try { body0 = await req.clone().json(); } catch { /* 아래에서 다시 읽으며 오류 처리 */ }
+  const rows0: any[] = Array.isArray(body0?.rows) ? body0.rows.slice(0, 1000) : [];
+  if (rows0.some(r => AGENCY_TABS[String(r?.tab ?? '').trim()])) return NextResponse.json(await agencyIn(sb, rows0));
   if (!metaIntakeOpen()) return NextResponse.json({ ok: true, held: true, msg: '평일은 09:00~17:30 에만 받습니다(주말은 제한 없음) — 시간이 되면 들어갑니다' });   // 시간 밖: 넣지 않는다. 시트가 5분마다 다시 보내므로 9시에 한꺼번에 들어온다
   let body: any; try { body = await req.json(); } catch { return NextResponse.json({ ok: false, msg: 'bad json' }, { status: 400 }); }
   const list: IntakeRow[] = []; const seenId = new Set<string>(); for (const r of (Array.isArray(body?.rows) ? body.rows : []).slice(0, 500)) { const m = mapIntake(String(r?.tab ?? ''), Array.isArray(r?.cells) ? r.cells : []); if (m && !seenId.has(m.ext_id)) { seenId.add(m.ext_id); list.push(m); } }
